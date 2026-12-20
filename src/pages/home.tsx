@@ -46,8 +46,11 @@ function getResolvedLinkLabel(link: VaultNoteLink): string {
   return target.replace(/\.md$/i, '')
 }
 
+const UNRESOLVED_LINK_HREF = '#nabu-unresolved'
+
 function stripLeadingHeading(body: string, title: string): string {
-  const match = body.match(/^#\s+(.+?)\n+(.*)$/s)
+  // Notes with frontmatter arrive with blank lines before the first heading.
+  const match = body.trimStart().match(/^#\s+(.+?)\n+(.*)$/s)
   if (!match) {
     return body
   }
@@ -71,7 +74,14 @@ function toRenderedMarkdown(body: string, outgoingLinks: VaultNoteLink[], title:
   let nextBody = rewriteWikiEmbeds(stripLeadingHeading(body, title))
 
   for (const link of outgoingLinks) {
-    if (link.inaccessible || !link.resolved || !link.targetRelPath || !link.targetSlug) {
+    if (link.inaccessible) {
+      continue
+    }
+
+    if (!link.resolved || !link.targetRelPath || !link.targetSlug) {
+      if (link.kind === 'wiki') {
+        nextBody = nextBody.split(link.raw).join(`[${link.text ?? link.target}](${UNRESOLVED_LINK_HREF})`)
+      }
       continue
     }
 
@@ -615,6 +625,10 @@ export function HomePage({
       void node
       if (href?.startsWith('#nabu-inaccessible')) {
         return <span className="inaccessible-link">Non-accessible link</span>
+      }
+
+      if (href === UNRESOLVED_LINK_HREF) {
+        return <span className="unresolved-link" title="No note with this name yet">{children}</span>
       }
 
       return <a {...props} href={href}>{children}</a>

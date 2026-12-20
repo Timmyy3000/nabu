@@ -214,6 +214,39 @@ describe('HomePage', () => {
     expect(container.querySelector('.vault-reader')).toBeTruthy()
   })
 
+  it('does not repeat the title when the body opens with blank lines before its heading', () => {
+    const browse = buildBrowseFixture()
+    browse.note.body = '\n\n# Alpha\n\nBody text.'
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+
+    expect(screen.getAllByRole('heading', { name: /^alpha$/i })).toHaveLength(1)
+    expect(screen.getByText('Body text.')).toBeInTheDocument()
+  })
+
+  it('marks unresolved wiki links instead of printing raw brackets', () => {
+    const browse = buildBrowseFixture()
+    browse.note.body = '# Alpha\n\nSee [[missing-spec]] soon.'
+    browse.note.outgoingLinks = [
+      {
+        raw: '[[missing-spec]]',
+        kind: 'wiki',
+        text: null,
+        target: 'missing-spec',
+        resolved: false,
+        targetRelPath: null,
+        targetSlug: null,
+      } as never,
+    ]
+
+    const { container } = render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const mark = container.querySelector('.note-markdown .unresolved-link')
+
+    expect(mark).toHaveTextContent('missing-spec')
+    expect(container.querySelector('.note-markdown')).not.toHaveTextContent('[[missing-spec]]')
+    expect(container.querySelector('.note-markdown a')).toBeNull()
+  })
+
   it('preserves flat and nested ordered and unordered list structure in the reading view', () => {
     const browse = buildBrowseFixture()
     const markdown = `## Ordered list
