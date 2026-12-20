@@ -34,6 +34,7 @@ export function CommandPalette({
   readOnly = false,
   onClose,
   onToggleTheme,
+  onPick,
 }: {
   tree: VaultFolderTreeNode
   folderPath: string
@@ -42,6 +43,7 @@ export function CommandPalette({
   readOnly?: boolean
   onClose: () => void
   onToggleTheme: () => void
+  onPick?: (kind: PaletteItem['kind']) => void
 }) {
   const navigate = useNavigate()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
@@ -144,6 +146,7 @@ export function CommandPalette({
       return
     }
     item.run()
+    onPick?.(item.kind)
     onClose()
   }
 

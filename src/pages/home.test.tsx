@@ -876,6 +876,40 @@ describe('HomePage', () => {
     expect(screen.getByRole('textbox', { name: /markdown editor/i })).toHaveValue('# Alpha\n\nMy draft.')
   })
 
+  it('offers a pane switcher for small screens that follows navigation', () => {
+    const { container } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    const shell = container.querySelector('.vault-shell')
+    const panes = within(screen.getByRole('navigation', { name: 'panes' }))
+
+    expect(shell).toHaveAttribute('data-pane', 'reader')
+    expect(panes.getByRole('button', { name: 'reading' })).toHaveAttribute('aria-current', 'true')
+
+    fireEvent.click(panes.getByRole('button', { name: 'folders' }))
+    expect(shell).toHaveAttribute('data-pane', 'tree')
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'folders' })).getByRole('link', { name: /ideas/ }))
+    expect(shell).toHaveAttribute('data-pane', 'list')
+
+    fireEvent.click(within(screen.getByRole('region', { name: 'notes' })).getByRole('link', { name: 'alpha' }))
+    expect(shell).toHaveAttribute('data-pane', 'reader')
+
+    fireEvent.click(panes.getByRole('button', { name: 'jump' }))
+    expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+  })
+
+  it('starts small screens on the list when there is no note to read', () => {
+    const { container } = render(
+      <HomePage
+        browse={{ ...buildBrowseFixture(), folder: { path: 'ideas/empty', name: 'empty', folders: [], notes: [] }, selectedNoteSlug: null, note: null, noteNeighborhood: null }}
+        search={null}
+        searchPathInput=""
+        searchTagInput=""
+      />,
+    )
+
+    expect(container.querySelector('.vault-shell')).toHaveAttribute('data-pane', 'list')
+  })
+
   it('renders an optional tag filter input', () => {
     render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="ai" />)
 

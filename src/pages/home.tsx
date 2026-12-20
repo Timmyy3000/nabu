@@ -338,6 +338,8 @@ export function HomePage({
   const [filtersOpen, setFiltersOpen] = useState(Boolean(searchPathInput || searchTagInput))
   const [theme, setTheme] = useState<ThemeName>(readTheme)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // Small screens show one pane at a time; this is which one.
+  const [pane, setPane] = useState<'tree' | 'list' | 'reader'>(browse.note ? 'reader' : 'list')
   const [changedOnDisk, setChangedOnDisk] = useState<{ relPath: string; at: string; whileEditing: boolean } | null>(null)
   const [jumpHint] = useState(() => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'ctrl K'))
   const [editingNotePath, setEditingNotePath] = useState<string | null>(null)
@@ -635,7 +637,7 @@ export function HomePage({
           ) : (
             <span className="tree-toggle" aria-hidden="true" />
           )}
-          <Link to="/" search={() => folderSearch(node.path, shareToken)} className="tree-link" aria-current={isActive ? 'page' : undefined}>
+          <Link to="/" search={() => folderSearch(node.path, shareToken)} className="tree-link" aria-current={isActive ? 'page' : undefined} onClick={() => setPane('list')}>
             <span className="tree-name">{label}</span>
             {sharedRoots.has(node.path) ? (
               <span className="wedge-mark" title="shared with agents">
@@ -651,7 +653,7 @@ export function HomePage({
   }
 
   return (
-    <div className="vault-shell">
+    <div className="vault-shell" data-pane={pane}>
       <a href="#reader" className="skip-link">skip to note</a>
 
       <aside className="vault-pane vault-spine" aria-label="vault">
@@ -718,7 +720,7 @@ export function HomePage({
               <ul className="shared-list">
                 {sharedSpaces.map((space) => (
                   <li key={space.sharedSpaceId}>
-                    <Link to="/" className="shared-root" search={() => folderSearch(space.rootPath, shareToken)}>
+                    <Link to="/" className="shared-root" search={() => folderSearch(space.rootPath, shareToken)} onClick={() => setPane('list')}>
                       <span className="wedge-mark" aria-hidden="true" />
                       {space.rootPath}
                     </Link>
@@ -767,7 +769,7 @@ export function HomePage({
           <ul className="note-list folder-list">
             {subfolders.map((folder) => (
               <li key={folder.path} className="folder-card">
-                <Link to="/" className="folder-card-name" search={() => folderSearch(folder.path, shareToken)}>
+                <Link to="/" className="folder-card-name" search={() => folderSearch(folder.path, shareToken)} onClick={() => setPane('list')}>
                   {folder.name}
                   <span aria-hidden="true">/</span>
                 </Link>
@@ -782,7 +784,7 @@ export function HomePage({
             <ul className="note-list search-results">
               {search.results.map((result) => (
                 <li key={result.id} className="note-card search-card">
-                  <Link to="/" className="note-card-title" search={() => noteSearch(result.relPath, result.slug, shareToken)}>
+                  <Link to="/" className="note-card-title" search={() => noteSearch(result.relPath, result.slug, shareToken)} onClick={() => setPane('reader')}>
                     {result.title}
                   </Link>
                   <p className="note-card-meta">{result.relPath}</p>
@@ -812,6 +814,7 @@ export function HomePage({
                     to="/"
                     className="note-card-title"
                     aria-current={isOpen ? 'page' : undefined}
+                    onClick={() => setPane('reader')}
                     search={() => noteSearch(listed.relPath, listed.slug, shareToken)}
                   >
                     {listed.title}
@@ -844,7 +847,7 @@ export function HomePage({
                 {breadcrumbFolders(note.relPath, browse.tree.path).map((crumb) => (
                   <span key={crumb.path || 'vault'} className="breadcrumb">
                     {crumb.linked ? (
-                      <Link to="/" search={() => folderSearch(crumb.path, shareToken)}>{crumb.name}</Link>
+                      <Link to="/" search={() => folderSearch(crumb.path, shareToken)} onClick={() => setPane('list')}>{crumb.name}</Link>
                     ) : (
                       crumb.name
                     )}
@@ -878,7 +881,7 @@ export function HomePage({
             </header>
 
             <div className={detailsOpen && !editing ? 'reader-layout has-details' : 'reader-layout'}>
-              <div className="reader-article">
+              <div className="reader-article" key={note.relPath}>
                 <header className="reader-header">
                   <h1>{note.title}</h1>
                   <div className="reader-meta">
@@ -988,6 +991,17 @@ export function HomePage({
         )}
       </article>
 
+      <nav className="pane-switcher" aria-label="panes">
+        {([['tree', 'folders'], ['list', 'notes'], ['reader', 'reading']] as const).map(([id, label]) => (
+          <button key={id} type="button" aria-current={pane === id ? 'true' : undefined} onClick={() => setPane(id)}>
+            {label}
+          </button>
+        ))}
+        <button type="button" onClick={() => setPaletteOpen(true)}>
+          jump
+        </button>
+      </nav>
+
       {paletteOpen ? (
         <CommandPalette
           tree={browse.tree}
@@ -997,6 +1011,7 @@ export function HomePage({
           readOnly={readOnly}
           onClose={closePalette}
           onToggleTheme={toggleTheme}
+          onPick={(kind) => setPane(kind === 'note' ? 'reader' : 'list')}
         />
       ) : null}
     </div>
