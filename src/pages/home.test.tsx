@@ -764,6 +764,20 @@ describe('HomePage', () => {
     expect(screen.getByText('filters').closest('details')).toHaveAttribute('open')
   })
 
+  it('opens the quick jump palette from the keyboard and from the spine', () => {
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(screen.queryByRole('dialog', { name: 'quick jump' })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'quick jump' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /open quick jump/i }))
+    expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+  })
+
   it('renders an optional tag filter input', () => {
     render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="ai" />)
 

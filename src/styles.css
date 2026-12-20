@@ -1362,6 +1362,129 @@ button.tree-toggle:hover {
   line-height: 1.6;
 }
 
+/* ── Quick jump ──────────────────────────────────────────────────── */
+
+.kbd-hint {
+  flex: 0 0 auto;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 1px 6px;
+  background: none;
+  color: var(--ink-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.kbd-hint:hover {
+  border-color: var(--accent-soft);
+  color: var(--ink);
+}
+
+.palette {
+  width: min(92vw, 560px);
+  max-height: min(70vh, 520px);
+  margin: 12vh auto auto;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 0;
+  background: var(--bg-pane);
+  color: var(--ink);
+  font-size: 13.5px;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.5);
+  overflow: hidden;
+}
+
+.palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.palette::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+
+.palette-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.palette-input::placeholder {
+  color: var(--ink-faint);
+}
+
+.palette-options {
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.palette-option {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: baseline;
+  padding: 7px 10px;
+  border-radius: var(--rad);
+  cursor: pointer;
+}
+
+.palette-option[aria-selected='true'] {
+  background: var(--accent-glow);
+}
+
+.palette-kind {
+  grid-row: span 2;
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.palette-title {
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 15.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.palette-option[aria-selected='true'] .palette-title {
+  color: var(--accent);
+}
+
+.palette-detail {
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-foot {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--rule-soft);
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
 /* ── Sign-in ─────────────────────────────────────────────────────── */
 
 .auth-surface {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isAgentAuthor } from '../components/authors'
+import { CommandPalette } from '../components/command-palette'
 import { NoteConnections } from '../components/note-connections'
 import { applyTheme, nextTheme, readTheme, type ThemeName } from '../components/theme'
 import { folderSearch, getParentFolderPath, noteSearch, withShareToken } from '../components/vault-links'
@@ -330,13 +331,14 @@ export function HomePage({
   const [treeOverrides, setTreeOverrides] = useState<Record<string, boolean>>({})
   const [filtersOpen, setFiltersOpen] = useState(Boolean(searchPathInput || searchTagInput))
   const [theme, setTheme] = useState<ThemeName>(readTheme)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [jumpHint] = useState(() => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'ctrl K'))
   const [editingNotePath, setEditingNotePath] = useState<string | null>(null)
   const [editorValue, setEditorValue] = useState('')
   const [editorBaseValue, setEditorBaseValue] = useState('')
   const [editorRevision, setEditorRevision] = useState('')
   const [editorSaveState, setEditorSaveState] = useState<EditorSaveState>('idle')
   const [editorError, setEditorError] = useState<string | null>(null)
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
 
   const editing = !readOnly && browse.note ? editingNotePath === browse.note.relPath : false
@@ -470,7 +472,7 @@ export function HomePage({
     function handleKeydown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        searchInputRef.current?.focus()
+        setPaletteOpen(true)
       }
     }
 
@@ -565,11 +567,14 @@ export function HomePage({
     return treeOverrides[folderPath] ?? (depth === 0 || browse.folder.path === folderPath || browse.folder.path.startsWith(`${folderPath}/`))
   }
 
-  function toggleTheme() {
-    const next = nextTheme(theme)
-    applyTheme(next)
-    setTheme(next)
-  }
+  const toggleTheme = useCallback(() => {
+    setTheme((current) => {
+      const next = nextTheme(current)
+      applyTheme(next)
+      return next
+    })
+  }, [])
+  const closePalette = useCallback(() => setPaletteOpen(false), [])
 
   function copyNotePath(relPath: string) {
     void navigator.clipboard?.writeText(relPath)
@@ -634,13 +639,15 @@ export function HomePage({
           <div className="search-input-wrap">
             <span className="search-prefix" aria-hidden="true">⌕</span>
             <input
-              ref={searchInputRef}
               id="vault-search-input"
               name="q"
               defaultValue={search?.query ?? ''}
               placeholder="search vault"
               className="search-input"
             />
+            <button type="button" className="kbd-hint" aria-label="Open quick jump" title="Jump to a note, folder or action" onClick={() => setPaletteOpen(true)} suppressHydrationWarning>
+              {jumpHint}
+            </button>
           </div>
 
           <details className="search-filters" open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
@@ -903,6 +910,18 @@ export function HomePage({
           </div>
         )}
       </article>
+
+      {paletteOpen ? (
+        <CommandPalette
+          tree={browse.tree}
+          folderPath={browse.folder.path}
+          noteSlug={browse.selectedNoteSlug ?? ''}
+          shareToken={shareToken}
+          readOnly={readOnly}
+          onClose={closePalette}
+          onToggleTheme={toggleTheme}
+        />
+      ) : null}
     </div>
   )
 }
