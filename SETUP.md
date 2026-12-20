@@ -463,7 +463,9 @@ Restore by downloading an object with any S3 client, then, with Nabu stopped:
 
 ```bash
 set -e
-test ! -e restore && test ! -e /data/nabu/knowledge.old && test ! -e /data/nabu/app-data.old
+test ! -e restore
+test ! -e /data/nabu/knowledge.old
+test ! -e /data/nabu/app-data.old
 mkdir restore
 tar -xzf nabu-backup-<timestamp>.tar.gz -C restore
 test -n "$(ls -A restore/knowledge)"
