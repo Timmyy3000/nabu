@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomePage } from './home'
 
 const navigate = vi.hoisted(() => vi.fn())
+const invalidate = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', () => ({
   useBlocker: vi.fn(),
-  useRouter: () => ({ invalidate: vi.fn().mockResolvedValue(undefined) }),
+  useRouter: () => ({ invalidate }),
   Link: ({ children, to, search, ...props }: ComponentProps<'a'> & { to?: string; search?: unknown }) => {
     const href = typeof to === 'string' ? to : '/'
     const previousSearch = {
@@ -191,6 +192,8 @@ function buildBrowseFixture() {
 
 beforeEach(() => {
   navigate.mockClear()
+  invalidate.mockReset()
+  invalidate.mockResolvedValue(undefined)
   Object.defineProperty(window.navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
@@ -199,6 +202,17 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn())
 })
 
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+function noteOnDisk(rawContentHash: string) {
+  return new Response(JSON.stringify({ note: { rawMarkdown: '# Alpha\n\nWritten by an agent.', rawContentHash } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
 describe('HomePage', () => {
   it('renders the redesigned browse UI when no query is active', () => {
     const { container } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
@@ -206,12 +220,48 @@ describe('HomePage', () => {
     expect(screen.getByLabelText(/𒀭 nabu/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'settings' })).toHaveAttribute('href', '/settings/agents')
     expect(screen.getByRole('heading', { name: /ideas/i })).toBeInTheDocument()
-    expect(screen.getAllByText('ideas/alpha.md').length).toBeGreaterThanOrEqual(1)
+    const breadcrumbs = within(screen.getByRole('navigation', { name: 'breadcrumbs' }))
+    expect(breadcrumbs.getByRole('link', { name: 'ideas' })).toBeInTheDocument()
+    expect(breadcrumbs.getByText('alpha.md')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: /skip to note/i })).toHaveAttribute('href', '#reader')
     expect(screen.getByRole('heading', { name: 'alpha' })).toBeInTheDocument()
     expect(screen.getAllByText('first real agent-driven session in nabu.').length).toBeGreaterThanOrEqual(1)
     expect(container.querySelector('.vault-shell')).toBeTruthy()
     expect(container.querySelectorAll('.vault-pane')).toHaveLength(3)
     expect(container.querySelector('.vault-reader')).toBeTruthy()
+  })
+
+  it('does not repeat the title when the body opens with blank lines before its heading', () => {
+    const browse = buildBrowseFixture()
+    browse.note.body = '\n\n# Alpha\n\nBody text.'
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+
+    expect(screen.getAllByRole('heading', { name: /^alpha$/i })).toHaveLength(1)
+    expect(screen.getByText('Body text.')).toBeInTheDocument()
+  })
+
+  it('marks unresolved wiki links instead of printing raw brackets', () => {
+    const browse = buildBrowseFixture()
+    browse.note.body = '# Alpha\n\nSee [[missing-spec]] soon.'
+    browse.note.outgoingLinks = [
+      {
+        raw: '[[missing-spec]]',
+        kind: 'wiki',
+        text: null,
+        target: 'missing-spec',
+        resolved: false,
+        targetRelPath: null,
+        targetSlug: null,
+      } as never,
+    ]
+
+    const { container } = render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const mark = container.querySelector('.note-markdown .unresolved-link')
+
+    expect(mark).toHaveTextContent('missing-spec')
+    expect(container.querySelector('.note-markdown')).not.toHaveTextContent('[[missing-spec]]')
+    expect(container.querySelector('.note-markdown a')).toBeNull()
   })
 
   it('preserves flat and nested ordered and unordered list structure in the reading view', () => {
@@ -254,6 +304,7 @@ describe('HomePage', () => {
     fireEvent.click(screen.getByRole('button', { name: /copy note path/i }))
 
     expect(writeText).toHaveBeenCalledWith('ideas/alpha.md')
+    expect(screen.getByRole('button', { name: /copy note path/i })).toHaveTextContent('copied')
   })
 
   it('enters explicit-save Markdown editing mode with the exact source', () => {
@@ -387,21 +438,80 @@ describe('HomePage', () => {
     expect(container.querySelector('img[src="https://example.com/remote.png"]')).not.toBeInTheDocument()
   })
 
-  it('reveals note details, metadata, backlinks, outgoing links, and related notes in the details drawer', () => {
+  it('keeps metadata and references behind the details button', () => {
     render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
 
-    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    const detailsButton = screen.getByRole('button', { name: /details/i })
+    expect(detailsButton).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/metadata/i)).not.toBeInTheDocument()
 
-    expect(screen.getByText(/metadata/i)).toBeInTheDocument()
-    expect(screen.getByText('Claude')).toBeInTheDocument()
-    expect(screen.getByText('https://usedocsyde.com')).toBeInTheDocument()
-    expect(screen.getByText(/linked from/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/resolved outgoing/i).length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: 'Roadmap Doc' })).toBeInTheDocument()
-    expect(screen.getAllByText(/unresolved links/i).length).toBeGreaterThan(0)
-    expect(screen.getByText('[[missing-note]]')).toBeInTheDocument()
-    expect(screen.getByText(/related/i)).toBeInTheDocument()
-    expect(screen.getByText('draft')).toBeInTheDocument()
+    fireEvent.click(detailsButton)
+
+    expect(detailsButton).toHaveAttribute('aria-expanded', 'true')
+    const details = within(screen.getByRole('complementary', { name: 'note details' }))
+    expect(details.getByText(/metadata/i)).toBeInTheDocument()
+    expect(details.getByText('Claude')).toBeInTheDocument()
+    expect(details.getByText('https://usedocsyde.com')).toBeInTheDocument()
+    expect(details.getByText('draft')).toBeInTheDocument()
+    expect(details.getByText('projects/roadmap.md')).toBeInTheDocument()
+    expect(details.queryByText(/linked from/i)).not.toBeInTheDocument()
+  })
+
+  it('draws the note neighborhood under the note without opening details', () => {
+    const browse = buildBrowseFixture()
+    browse.noteNeighborhood.relatedNotes.push({
+      relPath: 'ideas/gamma.md',
+      slug: 'gamma',
+      title: 'Gamma',
+      connectionCount: 1,
+      reasons: ['shared-folder'],
+    })
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const map = within(screen.getByRole('region', { name: 'connections' }))
+
+    const backlink = within(map.getByRole('list', { name: /linked from/ })).getByRole('link', { name: 'Roadmap' })
+    expect(JSON.parse(backlink.getAttribute('data-search-value') ?? '{}')).toMatchObject({ folder: 'projects', note: 'roadmap' })
+
+    const outgoing = within(map.getByRole('list', { name: /links to/ }))
+    expect(outgoing.getByRole('link', { name: 'Beta' })).toBeInTheDocument()
+    expect(outgoing.getByRole('link', { name: 'Roadmap' })).toBeInTheDocument()
+    expect(outgoing.getByText('[[missing-note]]')).toBeInTheDocument()
+
+    // Notes already on the map are not repeated as related.
+    const related = within(map.getByRole('list', { name: /related/ }))
+    expect(related.getByRole('link', { name: 'Gamma' })).toBeInTheDocument()
+    expect(related.queryByRole('link', { name: 'Roadmap' })).not.toBeInTheDocument()
+  })
+
+  it('invites a first link when the note has no connections', () => {
+    const browse = buildBrowseFixture()
+    browse.note.backlinks = []
+    browse.noteNeighborhood = {
+      ...browse.noteNeighborhood,
+      outgoing: [],
+      backlinks: [],
+      unresolvedOutgoing: [],
+      relatedNotes: [],
+    }
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+
+    expect(within(screen.getByRole('region', { name: 'connections' })).getByText(/nothing links here yet/i)).toBeInTheDocument()
+  })
+
+  it('marks agent authors apart from human authors', () => {
+    const browse = buildBrowseFixture()
+    browse.note.authors = ['Timi', 'Claude']
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const authors = within(screen.getByRole('list', { name: 'authors' })).getAllByRole('listitem')
+
+    expect(authors).toHaveLength(2)
+    expect(authors[0]).not.toHaveClass('is-agent')
+    expect(authors[0]).toHaveTextContent('Timi')
+    expect(authors[1]).toHaveClass('is-agent')
+    expect(authors[1]).toHaveTextContent('Claude (agent)')
   })
 
   it('renders note tags as functional search links', () => {
@@ -452,7 +562,7 @@ describe('HomePage', () => {
     )
 
     expect(screen.getByRole('heading', { name: /search/i })).toBeInTheDocument()
-    expect(screen.getAllByText('ideas/alpha.md').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('ideas/alpha.md').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('... agent memory ...')).toBeInTheDocument()
     expect(screen.getByText('title-exact, phrase')).toBeInTheDocument()
   })
@@ -501,6 +611,7 @@ describe('HomePage', () => {
     )
 
     expect(screen.getByRole('link', { name: /clear/i })).toBeInTheDocument()
+    expect(screen.getByText(/no notes match/i)).toHaveTextContent('agent')
   })
 
   it('clears search state when navigating from search results to a note', () => {
@@ -569,7 +680,7 @@ describe('HomePage', () => {
       />,
     )
 
-    const folderLink = screen.getByRole('link', { name: /ideas/i })
+    const folderLink = within(screen.getByRole('navigation', { name: 'folders' })).getByRole('link', { name: /ideas/i })
     expect(JSON.parse(folderLink.getAttribute('data-search-value') ?? '{}')).toMatchObject({
       folder: 'ideas',
       note: '',
@@ -601,6 +712,202 @@ describe('HomePage', () => {
     )
 
     expect(screen.getByText('No notes in this folder yet.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /nothing to read here yet/i })).toBeInTheDocument()
+    expect(screen.getByText('/ideas/empty')).toBeInTheDocument()
+  })
+
+  it('collapses folders outside the current path and expands them on demand', () => {
+    const browse = buildBrowseFixture()
+    browse.tree.children.push({
+      path: 'projects',
+      name: 'projects',
+      directNoteCount: 0,
+      noteCount: 1,
+      children: [{ path: 'projects/nabu', name: 'nabu', directNoteCount: 1, noteCount: 1, children: [] }],
+    } as never)
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const tree = within(screen.getByRole('navigation', { name: 'folders' }))
+
+    expect(tree.getByRole('link', { name: /ideas/ })).toHaveAttribute('aria-current', 'page')
+    expect(tree.queryByRole('link', { name: /nabu/ })).not.toBeInTheDocument()
+
+    const toggle = tree.getByRole('button', { name: 'Expand projects' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+
+    expect(tree.getByRole('link', { name: /nabu/ })).toBeInTheDocument()
+    expect(tree.getByRole('button', { name: 'Collapse projects' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('lists subfolders of the current folder above its notes', () => {
+    const browse = buildBrowseFixture()
+    browse.folder.folders = [{ path: 'ideas/ai', name: 'ai', directNoteCount: 2, noteCount: 3 }] as never
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const notes = within(screen.getByRole('region', { name: 'notes' }))
+    const folderLink = notes.getByRole('link', { name: /^ai/ })
+
+    expect(JSON.parse(folderLink.getAttribute('data-search-value') ?? '{}')).toMatchObject({ folder: 'ideas/ai', note: '' })
+    expect(notes.getByText('3 notes')).toBeInTheDocument()
+  })
+
+  it('marks the open note in the list', () => {
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+
+    const notes = within(screen.getByRole('region', { name: 'notes' }))
+    expect(notes.getByRole('link', { name: 'alpha' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('switches the theme from the spine', () => {
+    window.localStorage.removeItem('nabu-theme')
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+
+    fireEvent.click(screen.getByRole('button', { name: /theme/i }))
+
+    expect(document.documentElement.dataset.theme).toBe('graphite')
+    expect(screen.getByRole('button', { name: /theme/i })).toHaveTextContent('graphite')
+  })
+
+  it('folds search filters away until one is in use', () => {
+    const { unmount } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(screen.getByText('filters').closest('details')).not.toHaveAttribute('open')
+    unmount()
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="ai" />)
+    expect(screen.getByText('filters').closest('details')).toHaveAttribute('open')
+  })
+
+  it('opens the quick jump palette from the keyboard and from the spine', () => {
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(screen.queryByRole('dialog', { name: 'quick jump' })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'quick jump' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /open quick jump/i }))
+    expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+  })
+
+  it('marks folders leased to agents in the tree, the spine and on the note', () => {
+    render(
+      <HomePage
+        browse={buildBrowseFixture()}
+        search={null}
+        searchPathInput=""
+        searchTagInput=""
+        sharedSpaces={[
+          { sharedSpaceId: 'space-1', rootPath: 'ideas', permissions: ['read', 'write'], sharedSpaceExpiresAt: '2027-01-05T12:00:00.000Z', revokedAt: null },
+        ]}
+      />,
+    )
+
+    const tree = within(screen.getByRole('navigation', { name: 'folders' }))
+    expect(tree.getByRole('link', { name: /ideas.*shared with agents/i })).toBeInTheDocument()
+
+    const agents = within(screen.getByRole('region', { name: 'agents' }))
+    expect(JSON.parse(agents.getByRole('link', { name: 'ideas' }).getAttribute('data-search-value') ?? '{}')).toMatchObject({ folder: 'ideas' })
+    expect(agents.getByText(/read, write/)).toHaveTextContent('until Jan 5, 2027')
+    expect(agents.getByRole('link', { name: 'connect an agent' })).toHaveAttribute('href', '/settings/agents')
+
+    expect(screen.getByText(/agents can read and write here/i)).toBeInTheDocument()
+  })
+
+  it('says so when nothing is shared, and hides the agents section on a read-only share', () => {
+    const { unmount } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(within(screen.getByRole('region', { name: 'agents' })).getByText(/no folder is shared with an agent yet/i)).toBeInTheDocument()
+    unmount()
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" shareToken="read-secret" />)
+    expect(screen.queryByRole('region', { name: 'agents' })).not.toBeInTheDocument()
+  })
+
+  it('refreshes the open note when it changes on disk', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(noteOnDisk('written-by-agent-hash')))
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(screen.queryByText(/changed on disk/i)).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+
+    expect(fetch).toHaveBeenCalledWith('/api/vault/notes/by-path?path=ideas%2Falpha.md')
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/changed on disk/i)).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(invalidate).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the note alone while the copy on disk is unchanged', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(noteOnDisk('alpha-raw-hash')))
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(screen.queryByText(/changed on disk/i)).not.toBeInTheDocument()
+  })
+
+  it('warns the editor early instead of replacing a draft when the note changes underneath it', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(noteOnDisk('written-by-agent-hash')))
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    fireEvent.click(screen.getByRole('button', { name: /edit note/i }))
+    fireEvent.change(screen.getByRole('textbox', { name: /markdown editor/i }), { target: { value: '# Alpha\n\nMy draft.' } })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(/changed on disk while you were editing/i)
+    expect(screen.getByRole('textbox', { name: /markdown editor/i })).toHaveValue('# Alpha\n\nMy draft.')
+  })
+
+  it('offers a pane switcher for small screens that follows navigation', () => {
+    const { container } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    const shell = container.querySelector('.vault-shell')
+    const panes = within(screen.getByRole('navigation', { name: 'panes' }))
+
+    expect(shell).toHaveAttribute('data-pane', 'reader')
+    expect(panes.getByRole('button', { name: 'reading' })).toHaveAttribute('aria-current', 'true')
+
+    fireEvent.click(panes.getByRole('button', { name: 'folders' }))
+    expect(shell).toHaveAttribute('data-pane', 'tree')
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'folders' })).getByRole('link', { name: /ideas/ }))
+    expect(shell).toHaveAttribute('data-pane', 'list')
+
+    fireEvent.click(within(screen.getByRole('region', { name: 'notes' })).getByRole('link', { name: 'alpha' }))
+    expect(shell).toHaveAttribute('data-pane', 'reader')
+
+    fireEvent.click(panes.getByRole('button', { name: 'jump' }))
+    expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+  })
+
+  it('starts small screens on the list when there is no note to read', () => {
+    const { container } = render(
+      <HomePage
+        browse={{ ...buildBrowseFixture(), folder: { path: 'ideas/empty', name: 'empty', folders: [], notes: [] }, selectedNoteSlug: null, note: null, noteNeighborhood: null }}
+        search={null}
+        searchPathInput=""
+        searchTagInput=""
+      />,
+    )
+
+    expect(container.querySelector('.vault-shell')).toHaveAttribute('data-pane', 'list')
   })
 
   it('renders an optional tag filter input', () => {

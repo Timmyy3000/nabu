@@ -12,8 +12,8 @@ describe('read-link page server functions', () => {
       .filter((line) => line.includes('= createServerFn'))
       .map((line) => line.match(/method: '(GET|POST)'/)?.[1])
 
-    expect(methods).toHaveLength(3)
-    expect(methods).toEqual(['POST', 'POST', 'POST'])
+    expect(methods).toHaveLength(4)
+    expect(methods).toEqual(['POST', 'POST', 'POST', 'POST'])
   })
 
   it('uses the public page endpoint for browser transitions without document reloads', () => {

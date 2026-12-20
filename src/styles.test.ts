@@ -22,6 +22,41 @@ function getComputedLists() {
   }))
 }
 
+function loadStylesheet() {
+  const style = document.createElement('style')
+  style.dataset.testReadingViewStyles = 'true'
+  style.textContent = `${tailwindListReset}\n${stylesheet.replace(/^@import[^;]+;\s*/, '')}`
+  document.head.append(style)
+}
+
+describe('reading-view heading and table styles', () => {
+  afterEach(() => {
+    document.head.querySelector('[data-test-reading-view-styles]')?.remove()
+    document.body.innerHTML = ''
+  })
+
+  it('gives note headings a descending scale instead of one shared label style', () => {
+    loadStylesheet()
+    document.body.innerHTML = '<div class="note-markdown"><h1>a</h1><h2>b</h2><h3>c</h3><p>d</p></div>'
+
+    const size = (selector: string) => Number.parseFloat(window.getComputedStyle(document.querySelector(`.note-markdown ${selector}`)!).fontSize)
+
+    expect(size('h1')).toBeGreaterThan(size('h2'))
+    expect(size('h2')).toBeGreaterThan(size('h3'))
+    expect(size('h3')).toBeGreaterThan(size('p'))
+    expect(window.getComputedStyle(document.querySelector('.note-markdown h2')!).textTransform).not.toBe('uppercase')
+  })
+
+  it('pads and rules table cells after the Tailwind reset', () => {
+    loadStylesheet()
+    document.body.innerHTML = '<div class="note-markdown"><table><tbody><tr><td>cell</td></tr></tbody></table></div>'
+
+    const cell = window.getComputedStyle(document.querySelector('.note-markdown td')!)
+    expect(cell.paddingLeft).toBe('12px')
+    expect(cell.borderBottomStyle).toBe('solid')
+  })
+})
+
 describe('reading-view Markdown list styles', () => {
   afterEach(() => {
     document.head.querySelector('[data-test-reading-view-styles]')?.remove()
