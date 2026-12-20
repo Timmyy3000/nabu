@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomePage } from './home'
@@ -206,7 +206,10 @@ describe('HomePage', () => {
     expect(screen.getByLabelText(/𒀭 nabu/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'settings' })).toHaveAttribute('href', '/settings/agents')
     expect(screen.getByRole('heading', { name: /ideas/i })).toBeInTheDocument()
-    expect(screen.getAllByText('ideas/alpha.md').length).toBeGreaterThanOrEqual(1)
+    const breadcrumbs = within(screen.getByRole('navigation', { name: 'breadcrumbs' }))
+    expect(breadcrumbs.getByRole('link', { name: 'ideas' })).toBeInTheDocument()
+    expect(breadcrumbs.getByText('alpha.md')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: /skip to note/i })).toHaveAttribute('href', '#reader')
     expect(screen.getByRole('heading', { name: 'alpha' })).toBeInTheDocument()
     expect(screen.getAllByText('first real agent-driven session in nabu.').length).toBeGreaterThanOrEqual(1)
     expect(container.querySelector('.vault-shell')).toBeTruthy()
@@ -287,6 +290,7 @@ describe('HomePage', () => {
     fireEvent.click(screen.getByRole('button', { name: /copy note path/i }))
 
     expect(writeText).toHaveBeenCalledWith('ideas/alpha.md')
+    expect(screen.getByRole('button', { name: /copy note path/i })).toHaveTextContent('copied')
   })
 
   it('enters explicit-save Markdown editing mode with the exact source', () => {
@@ -423,8 +427,13 @@ describe('HomePage', () => {
   it('reveals note details, metadata, backlinks, outgoing links, and related notes in the details drawer', () => {
     render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
 
-    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    const detailsButton = screen.getByRole('button', { name: /details/i })
+    expect(detailsButton).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/metadata/i)).not.toBeInTheDocument()
 
+    fireEvent.click(detailsButton)
+
+    expect(detailsButton).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText(/metadata/i)).toBeInTheDocument()
     expect(screen.getByText('Claude')).toBeInTheDocument()
     expect(screen.getByText('https://usedocsyde.com')).toBeInTheDocument()
@@ -485,7 +494,7 @@ describe('HomePage', () => {
     )
 
     expect(screen.getByRole('heading', { name: /search/i })).toBeInTheDocument()
-    expect(screen.getAllByText('ideas/alpha.md').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('ideas/alpha.md').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('... agent memory ...')).toBeInTheDocument()
     expect(screen.getByText('title-exact, phrase')).toBeInTheDocument()
   })
@@ -534,6 +543,7 @@ describe('HomePage', () => {
     )
 
     expect(screen.getByRole('link', { name: /clear/i })).toBeInTheDocument()
+    expect(screen.getByText(/no notes match/i)).toHaveTextContent('agent')
   })
 
   it('clears search state when navigating from search results to a note', () => {
@@ -602,7 +612,7 @@ describe('HomePage', () => {
       />,
     )
 
-    const folderLink = screen.getByRole('link', { name: /ideas/i })
+    const folderLink = within(screen.getByRole('navigation', { name: 'folders' })).getByRole('link', { name: /ideas/i })
     expect(JSON.parse(folderLink.getAttribute('data-search-value') ?? '{}')).toMatchObject({
       folder: 'ideas',
       note: '',
@@ -634,6 +644,70 @@ describe('HomePage', () => {
     )
 
     expect(screen.getByText('No notes in this folder yet.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /nothing to read here yet/i })).toBeInTheDocument()
+    expect(screen.getByText('/ideas/empty')).toBeInTheDocument()
+  })
+
+  it('collapses folders outside the current path and expands them on demand', () => {
+    const browse = buildBrowseFixture()
+    browse.tree.children.push({
+      path: 'projects',
+      name: 'projects',
+      directNoteCount: 0,
+      noteCount: 1,
+      children: [{ path: 'projects/nabu', name: 'nabu', directNoteCount: 1, noteCount: 1, children: [] }],
+    } as never)
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const tree = within(screen.getByRole('navigation', { name: 'folders' }))
+
+    expect(tree.getByRole('link', { name: /ideas/ })).toHaveAttribute('aria-current', 'page')
+    expect(tree.queryByRole('link', { name: /nabu/ })).not.toBeInTheDocument()
+
+    const toggle = tree.getByRole('button', { name: 'Expand projects' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+
+    expect(tree.getByRole('link', { name: /nabu/ })).toBeInTheDocument()
+    expect(tree.getByRole('button', { name: 'Collapse projects' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('lists subfolders of the current folder above its notes', () => {
+    const browse = buildBrowseFixture()
+    browse.folder.folders = [{ path: 'ideas/ai', name: 'ai', directNoteCount: 2, noteCount: 3 }] as never
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const notes = within(screen.getByRole('region', { name: 'notes' }))
+    const folderLink = notes.getByRole('link', { name: /^ai/ })
+
+    expect(JSON.parse(folderLink.getAttribute('data-search-value') ?? '{}')).toMatchObject({ folder: 'ideas/ai', note: '' })
+    expect(notes.getByText('3 notes')).toBeInTheDocument()
+  })
+
+  it('marks the open note in the list', () => {
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+
+    const notes = within(screen.getByRole('region', { name: 'notes' }))
+    expect(notes.getByRole('link', { name: 'alpha' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('switches the theme from the spine', () => {
+    window.localStorage.removeItem('nabu-theme')
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+
+    fireEvent.click(screen.getByRole('button', { name: /theme/i }))
+
+    expect(document.documentElement.dataset.theme).toBe('graphite')
+    expect(screen.getByRole('button', { name: /theme/i })).toHaveTextContent('graphite')
+  })
+
+  it('folds search filters away until one is in use', () => {
+    const { unmount } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(screen.getByText('filters').closest('details')).not.toHaveAttribute('open')
+    unmount()
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="ai" />)
+    expect(screen.getByText('filters').closest('details')).toHaveAttribute('open')
   })
 
   it('renders an optional tag filter input', () => {

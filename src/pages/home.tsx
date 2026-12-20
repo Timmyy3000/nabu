@@ -3,6 +3,8 @@ import type { FormEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { applyTheme, nextTheme, readTheme, type ThemeName } from '../components/theme'
+import { folderSearch, getParentFolderPath, noteSearch, withShareToken } from '../components/vault-links'
 import type { VaultNoteLink } from '../lib/vault/parse-note'
 import type {
   VaultBacklink,
@@ -11,19 +13,6 @@ import type {
   VaultNoteNeighborhood,
   VaultSearchResponse,
 } from '../lib/vault/service'
-
-function getParentFolderPath(relPath: string): string {
-  const parts = relPath.split('/')
-  if (parts.length <= 1) {
-    return ''
-  }
-
-  return parts.slice(0, -1).join('/')
-}
-
-function withShareToken<T extends Record<string, unknown>>(search: T, shareToken = ''): T & { token?: string } {
-  return shareToken ? { ...search, token: shareToken } : search
-}
 
 function buildNoteHref(relPath: string, slug: string, shareToken = ''): string {
   const params = new URLSearchParams({
@@ -150,6 +139,23 @@ function formatDate(value: string | null): string | null {
   }).format(parsed)
 }
 
+const DAY_MS = 86_400_000
+
+// Recent notes read as "today" / "3d ago" so fresh writes stand out in the list.
+function formatRecency(value: string | null, now = Date.now()): string {
+  const parsed = value ? new Date(value).getTime() : Number.NaN
+  if (Number.isNaN(parsed)) {
+    return formatDate(value) ?? 'undated'
+  }
+
+  const days = Math.floor((now - parsed) / DAY_MS)
+  if (days < 0 || days >= 7) {
+    return formatDate(value) ?? 'undated'
+  }
+
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days}d ago`
+}
+
 function estimateReadTime(text: string): string {
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length
   const minutes = Math.max(1, Math.round(wordCount / 200))
@@ -251,9 +257,25 @@ function buildMetadataRows(browse: VaultBrowseData) {
   return rows
 }
 
-function breadcrumbSegments(relPath: string) {
-  const parts = relPath.split('/').filter(Boolean)
-  return ['vault', ...parts]
+function folderLabel(folderPath: string): string {
+  return folderPath || 'vault'
+}
+
+function pluralize(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
+
+// Folder crumbs above the tree root (a shared space) are not navigable.
+function breadcrumbFolders(relPath: string, treeRootPath: string) {
+  const parts = relPath.split('/').filter(Boolean).slice(0, -1)
+  const crumbs = [{ name: 'vault', path: '', linked: treeRootPath === '' }]
+
+  parts.forEach((name, index) => {
+    const path = parts.slice(0, index + 1).join('/')
+    crumbs.push({ name, path, linked: treeRootPath === '' || path === treeRootPath || path.startsWith(`${treeRootPath}/`) })
+  })
+
+  return crumbs
 }
 
 function getOutgoingLinkLabel(link: VaultNoteNeighborhood['outgoing'][number]): string {
@@ -285,12 +307,10 @@ function BacklinkList({ links, shareToken = '' }: { links: VaultBacklink[]; shar
 function DetailsDrawer({
   browse,
   neighborhood,
-  open,
   shareToken = '',
 }: {
   browse: VaultBrowseData
   neighborhood: VaultNoteNeighborhood | null
-  open: boolean
   shareToken?: string
 }) {
   if (!browse.note) {
@@ -300,7 +320,7 @@ function DetailsDrawer({
   const metadataRows = buildMetadataRows(browse)
 
   return (
-    <aside className={open ? 'details-drawer is-open' : 'details-drawer'} aria-hidden={!open}>
+    <aside id="note-details" className="details-drawer" aria-label="note details">
       <section className="drawer-section">
         <p className="section-label">metadata</p>
         <dl className="metadata-grid">
@@ -416,12 +436,16 @@ export function HomePage({
   searchTagInput: string
   shareToken?: string
 }) {
-  const folderTitle = browse.folder.path || 'root'
+  const folderTitle = folderLabel(browse.folder.path)
   const searchActive = search?.normalizedQuery ? true : false
   const readOnly = Boolean(shareToken)
   const router = useRouter()
   const navigate = useNavigate()
   const [detailsOpenFor, setDetailsOpenFor] = useState<string | null>(null)
+  const [copiedFor, setCopiedFor] = useState<string | null>(null)
+  const [treeOverrides, setTreeOverrides] = useState<Record<string, boolean>>({})
+  const [filtersOpen, setFiltersOpen] = useState(Boolean(searchPathInput || searchTagInput))
+  const [theme, setTheme] = useState<ThemeName>(readTheme)
   const [editingNotePath, setEditingNotePath] = useState<string | null>(null)
   const [editorValue, setEditorValue] = useState('')
   const [editorBaseValue, setEditorBaseValue] = useState('')
@@ -649,46 +673,69 @@ export function HomePage({
   const noteDate = formatDate(browse.note?.updatedAt ?? browse.note?.createdAt ?? null)
   const noteReadTime = browse.note ? estimateReadTime(browse.note.body) : null
 
+  const note = browse.note
+  const subfolders = searchActive ? [] : browse.folder.folders
+  const activeFilters = [search?.path ? `in ${search.path}` : null, search?.tag ? `#${search.tag}` : null].filter(Boolean)
+
+  function isFolderExpanded(folderPath: string, depth: number): boolean {
+    return treeOverrides[folderPath] ?? (depth === 0 || browse.folder.path === folderPath || browse.folder.path.startsWith(`${folderPath}/`))
+  }
+
+  function toggleTheme() {
+    const next = nextTheme(theme)
+    applyTheme(next)
+    setTheme(next)
+  }
+
+  function copyNotePath(relPath: string) {
+    void navigator.clipboard?.writeText(relPath)
+    setCopiedFor(relPath)
+    window.setTimeout(() => setCopiedFor((current) => (current === relPath ? null : current)), 1600)
+  }
+
   function renderTreeNode(node: VaultFolderTreeNode, depth = 0): ReactNode {
-    const isRoot = node.path === ''
+    const label = node.path === '' ? 'vault' : node.name
+    const isActive = node.path === browse.folder.path
+    const hasChildren = node.children.length > 0
+    const expanded = hasChildren && isFolderExpanded(node.path, depth)
 
     return (
       <li key={node.path || 'root'}>
-        <Link
-          to="/"
-          search={() => withShareToken({ ...buildTagSearchState(node.path, '', ''), q: '', searchPath: '', searchTag: '' }, shareToken)}
-          className={node.path === browse.folder.path ? 'tree-row is-active' : 'tree-row'}
-          style={{ paddingLeft: `${6 + depth * 14}px` }}
-        >
-          <span className="tree-caret">▸</span>
-          <span className="tree-name">{isRoot ? 'root' : node.name}</span>
-          <span className="tree-count">{node.noteCount}</span>
-        </Link>
-        {node.children.length > 0 ? <ul className="tree-children">{node.children.map((child) => renderTreeNode(child, depth + 1))}</ul> : null}
+        <div className={isActive ? 'tree-row is-active' : 'tree-row'} style={{ paddingLeft: `${4 + depth * 14}px` }}>
+          {hasChildren ? (
+            <button
+              type="button"
+              className="tree-toggle"
+              aria-expanded={expanded}
+              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
+              onClick={() => setTreeOverrides((current) => ({ ...current, [node.path]: !expanded }))}
+            >
+              <span className="tree-caret" aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="tree-toggle" aria-hidden="true" />
+          )}
+          <Link to="/" search={() => folderSearch(node.path, shareToken)} className="tree-link" aria-current={isActive ? 'page' : undefined}>
+            <span className="tree-name">{label}</span>
+            <span className="tree-count">{node.noteCount}</span>
+          </Link>
+        </div>
+        {expanded ? <ul className="tree-children">{node.children.map((child) => renderTreeNode(child, depth + 1))}</ul> : null}
       </li>
     )
   }
 
   return (
     <div className="vault-shell">
-      <aside className="vault-pane vault-spine">
+      <a href="#reader" className="skip-link">skip to note</a>
+
+      <aside className="vault-pane vault-spine" aria-label="vault">
         <header className="spine-header">
           <div className="wordmark" aria-label="𒀭 nabu">
             <span className="wedge">𒀭</span>
             <span className="wordmark-text">nabu</span>
           </div>
-          <div className="spine-header-actions">
-            {!readOnly ? <Link to="/settings/agents" className="spine-settings-link">settings</Link> : null}
-            <a href="/logout" className="spine-logout">
-              {readOnly ? 'read-only share' : 'logout'}
-            </a>
-          </div>
         </header>
-
-        <div className="spine-scope">
-          <span className="scope-key">scope</span>
-          <span className="scope-val">/{browse.folder.path || ''}</span>
-        </div>
 
         {readOnly ? (
           <div className="shared-read-only-banner" role="status">
@@ -696,12 +743,12 @@ export function HomePage({
           </div>
         ) : null}
 
-        <form method="get" action="/" className="spine-search" onSubmit={handleSearchSubmit}>
+        <form method="get" action="/" className="spine-search" role="search" onSubmit={handleSearchSubmit}>
           <label htmlFor="vault-search-input" className="sr-only">
             search vault
           </label>
           <div className="search-input-wrap">
-            <span className="search-prefix">⌕</span>
+            <span className="search-prefix" aria-hidden="true">⌕</span>
             <input
               ref={searchInputRef}
               id="vault-search-input"
@@ -712,7 +759,8 @@ export function HomePage({
             />
           </div>
 
-          <div className="search-filters">
+          <details className="search-filters" open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
+            <summary>filters</summary>
             <div className="filter-field">
               <label htmlFor="vault-search-path">scope path</label>
               <input id="vault-search-path" name="searchPath" defaultValue={searchPathInput} placeholder={browse.folder.path || 'whole vault'} />
@@ -721,158 +769,174 @@ export function HomePage({
               <label htmlFor="vault-search-tag">tag filter</label>
               <input id="vault-search-tag" name="searchTag" defaultValue={searchTagInput} placeholder="ai" />
             </div>
-          </div>
+            <button type="submit" className="ui-button">
+              search
+            </button>
+          </details>
 
           <input type="hidden" name="folder" value={browse.folder.path} />
           <input type="hidden" name="note" value={browse.selectedNoteSlug ?? ''} />
           {shareToken ? <input type="hidden" name="token" value={shareToken} /> : null}
-
-          <div className="search-actions">
-            <button type="submit" className="ui-button">
-              search
-            </button>
-            {searchActive ? (
-              <Link
-                to="/"
-                className="text-button"
-                search={() => withShareToken({
-                  folder: browse.folder.path,
-                  note: browse.selectedNoteSlug ?? '',
-                  q: '',
-                  searchPath: '',
-                  searchTag: '',
-                }, shareToken)}
-              >
-                clear
-              </Link>
-            ) : null}
-          </div>
         </form>
 
-        <section className="spine-section">
-          <p className="section-label">tree</p>
+        <nav className="spine-section" aria-label="folders">
+          <p className="section-label">folders</p>
           <ul className="tree-list">{renderTreeNode(browse.tree)}</ul>
-        </section>
+        </nav>
+
+        <footer className="spine-footer">
+          {!readOnly ? <Link to="/settings/agents" className="spine-link">settings</Link> : null}
+          <button type="button" className="spine-link" aria-label={`Switch theme, current theme ${theme}`} onClick={toggleTheme} suppressHydrationWarning>
+            {theme}
+          </button>
+          <a href="/logout" className="spine-link">
+            {readOnly ? 'read-only share' : 'logout'}
+          </a>
+        </footer>
       </aside>
 
-      <section className="vault-pane vault-notes-column">
+      <section className="vault-pane vault-notes-column" aria-label="notes">
         <header className="notes-header">
           <h2>{searchActive ? 'search' : folderTitle}</h2>
           <p className="notes-count">
-            {searchActive && search
-              ? `${search.total} result${search.total === 1 ? '' : 's'}`
-              : `${browse.folder.notes.length} note${browse.folder.notes.length === 1 ? '' : 's'}`}
+            {searchActive && search ? pluralize(search.total, 'result') : pluralize(browse.folder.notes.length, 'note')}
           </p>
+          {searchActive && search ? (
+            <p className="search-summary">
+              <span className="search-summary-query">“{search.query}”</span>
+              {activeFilters.map((filter) => <span key={filter}>{filter}</span>)}
+              <Link to="/" className="text-button" search={() => noteSearch(note?.relPath ?? browse.folder.path, browse.selectedNoteSlug ?? '', shareToken)}>
+                clear
+              </Link>
+            </p>
+          ) : null}
         </header>
 
-        {searchActive && search ? (
-          <ul className="note-list search-results">
-            {search.results.map((result) => (
-              <li key={result.id} className="note-card search-card">
-                <Link
-                  to="/"
-                  className="note-card-title"
-                  search={() => withShareToken({
-                    folder: getParentFolderPath(result.relPath),
-                    note: result.slug,
-                    q: '',
-                    searchPath: '',
-                    searchTag: '',
-                  }, shareToken)}
-                >
-                  {result.title}
+        {subfolders.length > 0 ? (
+          <ul className="note-list folder-list">
+            {subfolders.map((folder) => (
+              <li key={folder.path} className="folder-card">
+                <Link to="/" className="folder-card-name" search={() => folderSearch(folder.path, shareToken)}>
+                  {folder.name}
+                  <span aria-hidden="true">/</span>
                 </Link>
-                <p className="note-card-meta">{result.relPath}</p>
-                <p className="note-card-summary">{result.snippet}</p>
-                <div className="tag-row">
-                  {result.tags.map((tag) => renderTagChip(tag, browse, activeTag, `${result.id}:${tag}`, shareToken))}
-                </div>
-                <p className="note-card-meta">{result.reasons.join(', ')}</p>
+                <span className="folder-card-count">{pluralize(folder.noteCount, 'note')}</span>
               </li>
             ))}
           </ul>
+        ) : null}
+
+        {searchActive && search ? (
+          search.results.length > 0 ? (
+            <ul className="note-list search-results">
+              {search.results.map((result) => (
+                <li key={result.id} className="note-card search-card">
+                  <Link to="/" className="note-card-title" search={() => noteSearch(result.relPath, result.slug, shareToken)}>
+                    {result.title}
+                  </Link>
+                  <p className="note-card-meta">{result.relPath}</p>
+                  <p className="note-card-summary">{result.snippet}</p>
+                  <div className="tag-row">
+                    {result.tags.map((tag) => renderTagChip(tag, browse, activeTag, `${result.id}:${tag}`, shareToken))}
+                  </div>
+                  <p className="note-card-meta">{result.reasons.join(', ')}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="pane-empty">
+              <p className="empty-copy">No notes match “{search.query}”.</p>
+              <p className="empty-hint">
+                {activeFilters.length > 0 ? `Filters are on (${activeFilters.join(', ')}). Clear them to search the whole vault.` : 'Search looks at titles, tags, summaries and body text. Try fewer or different words.'}
+              </p>
+            </div>
+          )
         ) : browse.folder.notes.length > 0 ? (
           <ul className="note-list">
-            {browse.folder.notes.map((note) => (
-              <li key={note.id} className={note.slug === browse.selectedNoteSlug ? 'note-card is-active' : 'note-card'}>
-                <Link
-                  to="/"
-                  className="note-card-title"
-                  search={() => withShareToken({
-                    folder: browse.folder.path,
-                    note: note.slug,
-                    q: '',
-                    searchPath: '',
-                    searchTag: '',
-                  }, shareToken)}
-                >
-                  {note.title}
-                </Link>
-                <p className="note-card-meta">
-                  {formatDate(note.updatedAt ?? note.createdAt) ?? 'undated'} · {estimateReadTime(note.summary ?? note.title)}
-                </p>
-                {note.summary ? <p className="note-card-summary">{note.summary}</p> : null}
-                <div className="tag-row">
-                  {note.tags.map((tag) => renderTagChip(tag, browse, activeTag, `${note.id}:${tag}`, shareToken))}
-                </div>
-              </li>
-            ))}
+            {browse.folder.notes.map((listed) => {
+              const isOpen = listed.slug === browse.selectedNoteSlug
+              return (
+                <li key={listed.id} className={isOpen ? 'note-card is-active' : 'note-card'}>
+                  <Link
+                    to="/"
+                    className="note-card-title"
+                    aria-current={isOpen ? 'page' : undefined}
+                    search={() => noteSearch(listed.relPath, listed.slug, shareToken)}
+                  >
+                    {listed.title}
+                  </Link>
+                  <p className="note-card-meta" suppressHydrationWarning>
+                    {formatRecency(listed.updatedAt ?? listed.createdAt)}
+                  </p>
+                  {listed.summary ? <p className="note-card-summary">{listed.summary}</p> : null}
+                  {listed.tags.length > 0 ? (
+                    <div className="tag-row">
+                      {listed.tags.map((tag) => renderTagChip(tag, browse, activeTag, `${listed.id}:${tag}`, shareToken))}
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
           </ul>
-        ) : (
-          <p className="empty-copy">No notes in this folder yet.</p>
-        )}
+        ) : subfolders.length === 0 ? (
+          <div className="pane-empty">
+            <p className="empty-copy">No notes in this folder yet.</p>
+          </div>
+        ) : null}
       </section>
 
-      <article className="vault-pane vault-reader">
-        {browse.note ? (
+      <article className="vault-pane vault-reader" id="reader" tabIndex={-1} aria-label={note ? note.title : 'no note open'}>
+        {note ? (
           <>
             <header className="reader-topbar">
               <nav aria-label="breadcrumbs" className="breadcrumbs">
-                {breadcrumbSegments(browse.note.relPath).map((segment, index, parts) => (
-                  <span key={`${segment}-${index}`} className={index === parts.length - 1 ? 'breadcrumb-leaf' : undefined}>
-                    {segment}
-                    {index < parts.length - 1 ? ' / ' : ''}
+                {breadcrumbFolders(note.relPath, browse.tree.path).map((crumb) => (
+                  <span key={crumb.path || 'vault'} className="breadcrumb">
+                    {crumb.linked ? (
+                      <Link to="/" search={() => folderSearch(crumb.path, shareToken)}>{crumb.name}</Link>
+                    ) : (
+                      crumb.name
+                    )}
+                    <span className="breadcrumb-sep" aria-hidden="true">/</span>
                   </span>
                 ))}
+                <span className="breadcrumb-leaf" aria-current="page">{note.relPath.split('/').pop()}</span>
               </nav>
-              <button
-                type="button"
-                className={detailsOpen ? 'details-button is-active' : 'details-button'}
-                onClick={() => setDetailsOpenFor((current) => (current === browse.note!.relPath ? null : browse.note!.relPath))}
-              >
-                (i) details
-              </button>
+              <div className="reader-tools">
+                <button type="button" className="tool-button" aria-label="Copy note path" title={note.relPath} onClick={() => copyNotePath(note.relPath)}>
+                  {copiedFor === note.relPath ? 'copied' : 'copy path'}
+                </button>
+                {!editing && !readOnly ? (
+                  <button type="button" className="tool-button" aria-label="Edit note" onClick={enterEditing}>
+                    edit
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={detailsOpen ? 'tool-button is-active' : 'tool-button'}
+                  aria-expanded={detailsOpen}
+                  aria-controls="note-details"
+                  onClick={() => setDetailsOpenFor((current) => (current === note.relPath ? null : note.relPath))}
+                >
+                  details
+                </button>
+              </div>
             </header>
 
-            <div className="reader-layout">
+            <div className={detailsOpen && !editing ? 'reader-layout has-details' : 'reader-layout'}>
               <div className="reader-article">
                 <header className="reader-header">
-                  <h1>{browse.note.title}</h1>
+                  <h1>{note.title}</h1>
                   <p className="reader-meta">
-                    {[browse.note.authors.join(', '), noteDate, noteReadTime].filter(Boolean).join(' · ')}
+                    {[note.authors.join(', '), noteDate, noteReadTime].filter(Boolean).join(' · ')}
                   </p>
-                  <div className="tag-row">
-                    {browse.note.tags.map((tag) => renderTagChip(tag, browse, activeTag, `reader:${tag}`, shareToken))}
-                  </div>
-                  {browse.note.summary ? <div className="tldr-card">{browse.note.summary}</div> : null}
-                </header>
-
-                <div className="reader-actions">
-                  <button
-                    type="button"
-                    className="path-button"
-                    aria-label="Copy note path"
-                    title="Copy note path"
-                    onClick={() => void navigator.clipboard?.writeText(browse.note!.relPath)}
-                  >
-                    {browse.note.relPath}
-                  </button>
-                  {!editing && !readOnly ? (
-                    <button type="button" className="ui-button" aria-label="Edit note" onClick={enterEditing}>
-                      edit
-                    </button>
+                  {note.tags.length > 0 ? (
+                    <div className="tag-row">
+                      {note.tags.map((tag) => renderTagChip(tag, browse, activeTag, `reader:${tag}`, shareToken))}
+                    </div>
                   ) : null}
-                </div>
+                  {note.summary ? <div className="tldr-card">{note.summary}</div> : null}
+                </header>
 
                 {editing ? (
                   <section className="note-editor" aria-label="Markdown editor">
@@ -923,13 +987,17 @@ export function HomePage({
                 )}
               </div>
 
-              {!editing ? <DetailsDrawer browse={browse} neighborhood={browse.noteNeighborhood} open={detailsOpen} shareToken={shareToken} /> : null}
+              {detailsOpen && !editing ? <DetailsDrawer browse={browse} neighborhood={browse.noteNeighborhood} shareToken={shareToken} /> : null}
             </div>
           </>
         ) : (
           <div className="reader-empty">
-            <h2>No note selected</h2>
-            <p className="empty-copy">Select a note from the list to start browsing.</p>
+            <h2>Nothing to read here yet</h2>
+            <p className="empty-copy">
+              Notes are Markdown files on disk. Add one under <code>/{browse.folder.path}</code>, or ask a connected agent to write it, and it shows up here.
+            </p>
+            {subfolders.length > 0 ? <p className="empty-hint">This folder only holds other folders. Pick one from the list.</p> : null}
+            {!readOnly ? <Link to="/settings/agents" className="ui-button">connect an agent</Link> : null}
           </div>
         )}
       </article>
