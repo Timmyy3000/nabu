@@ -303,6 +303,7 @@ export function renderAgentsMarkdown(baseUrl = 'http://localhost:3000'): string 
     '- Owner agents should use the issued `NABU_AGENT_TOKEN`; existing agents may use `NABU_PASSWORD` as the backwards-compatible remote stdio fallback. Keep both secrets outside the repository and use HTTPS for non-loopback services.',
     '- Use MCP redemption for one-time invites, then save the scoped token in a secure profile. Owner and write owner-agent MCP tools handle shared-space management.',
     '- The MCP and HTTP layers use the same domain service and authorization rules.',
+    '- For small changes over MCP, use `edit_note` (`append`, `prepend`, `replace_section`, `find_replace`) instead of resending the whole note with `update_note`. It writes against the revision it read and returns only the new revision.',
     '',
     '## Deployment requirements',
     '',

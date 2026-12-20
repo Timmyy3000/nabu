@@ -1,6 +1,7 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { MCP_MAX_NOTE_BYTES, MCP_MAX_RESULT_BYTES, type KnowledgeGateway } from './gateway'
+import { applyNoteEdit, type NoteEdit } from '../vault/edit-note'
 
 const pathSchema = z.string().trim().min(1).max(4_096)
 const optionalPathSchema = z.string().trim().max(4_096).optional()
@@ -39,6 +40,41 @@ const noteUpdateSchema = z
   .refine((input) => Boolean(input.rawMarkdown?.trim()) !== Boolean(input.document), {
     message: 'Provide exactly one of rawMarkdown or document',
   })
+
+const noteEditSchema = z
+  .object({
+    path: pathSchema,
+    operation: z.enum(['append', 'prepend', 'find_replace', 'replace_section']),
+    content: z.string().max(MCP_MAX_NOTE_BYTES),
+    section: z.string().trim().min(1).max(512).optional(),
+    find: z.string().min(1).max(MCP_MAX_NOTE_BYTES).optional(),
+    expectedReplacements: z.number().int().min(1).max(10_000).optional(),
+    expectedRevision: z.string().length(64).optional(),
+  })
+  .strict()
+
+// Read, apply the edit to rawMarkdown, write back pinned to the revision that was read.
+// A concurrent write between read and update surfaces as the service's revision conflict.
+async function editNote(gateway: KnowledgeGateway, input: z.infer<typeof noteEditSchema>) {
+  const { path, expectedRevision, ...edit } = input
+  const current = (await gateway.readNote(path)) as { note?: { rawMarkdown?: unknown; revision?: unknown } }
+  const rawMarkdown = current.note?.rawMarkdown
+  const revision = current.note?.revision
+  if (typeof rawMarkdown !== 'string' || typeof revision !== 'string') {
+    throw new Error(`Note cannot be edited: ${path}`)
+  }
+  const result = (await gateway.updateNote({
+    path,
+    rawMarkdown: applyNoteEdit(rawMarkdown, edit as NoteEdit),
+    expectedRevision: expectedRevision ?? revision,
+  })) as { note?: { relPath?: string; revision?: string }; migration?: unknown }
+  return {
+    edited: true,
+    path: result.note?.relPath ?? path,
+    revision: result.note?.revision,
+    ...(result.migration ? { migration: result.migration } : {}),
+  }
+}
 
 const moveSchema = z.object({
   path: pathSchema,
@@ -229,6 +265,18 @@ function registerTools(server: McpServer, gateway: KnowledgeGateway, surface: Mc
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       },
       (input) => callGateway(() => gateway.updateNote(input)),
+    )
+
+    server.registerTool(
+      'edit_note',
+      {
+        title: 'Edit note',
+        description:
+          'Targeted edit without resending the note: append or prepend (whole note or within a heading section), replace_section (body under a heading), or find_replace (exact text, must match expectedReplacements times, default 1). Returns only the new revision. Prefer this over update_note for small changes.',
+        inputSchema: noteEditSchema,
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      },
+      (input) => callGateway(() => editNote(gateway, input)),
     )
 
     server.registerTool(

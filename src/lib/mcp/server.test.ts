@@ -66,6 +66,7 @@ describe('Nabu MCP server', () => {
       'get_neighborhood',
       'create_note',
       'update_note',
+      'edit_note',
       'move_note',
       'delete_note',
       'propose_shared_space',
@@ -181,11 +182,54 @@ describe('Nabu MCP server', () => {
       'get_neighborhood',
       'create_note',
       'update_note',
+      'edit_note',
       'move_note',
       'delete_note',
     ])
     await writePair.client.close()
     await writePair.server.close()
+  })
+
+  it('edit_note applies a section edit pinned to the read revision and returns a compact result', async () => {
+    const gateway = createFakeGateway()
+    const revision = 'r'.repeat(64)
+    let written: Parameters<KnowledgeGateway['updateNote']>[0] | undefined
+    gateway.readNote = async (notePath) => ({ note: { relPath: notePath, revision, rawMarkdown: '# P\n\n## Log\n\n- a\n' } })
+    gateway.updateNote = async (input) => {
+      written = input
+      return { updated: true, note: { relPath: input.path, revision: 'n'.repeat(64), rawMarkdown: input.rawMarkdown } }
+    }
+    const pair = await connectTestPair(createNabuMcpServer(gateway), AUTO_NEGOTIATION)
+    connectedServer = pair.server
+
+    const result = await pair.client.callTool({
+      name: 'edit_note',
+      arguments: { path: 'p.md', operation: 'append', section: 'Log', content: '- b' },
+    })
+
+    expect(written).toEqual({ path: 'p.md', rawMarkdown: '# P\n\n## Log\n\n- a\n- b\n', expectedRevision: revision })
+    expect(result.structuredContent).toEqual({ edited: true, path: 'p.md', revision: 'n'.repeat(64) })
+  })
+
+  it('edit_note reports edits that cannot apply without writing', async () => {
+    const gateway = createFakeGateway()
+    let writes = 0
+    gateway.readNote = async () => ({ note: { revision: 'r'.repeat(64), rawMarkdown: 'x x' } })
+    gateway.updateNote = async () => {
+      writes++
+      return {}
+    }
+    const pair = await connectTestPair(createNabuMcpServer(gateway), AUTO_NEGOTIATION)
+    connectedServer = pair.server
+
+    const result = await pair.client.callTool({
+      name: 'edit_note',
+      arguments: { path: 'p.md', operation: 'find_replace', find: 'x', content: 'y' },
+    })
+
+    expect(result.isError).toBe(true)
+    expect(result.content).toEqual([{ type: 'text', text: 'Expected 1 match(es) for find text, found 2' }])
+    expect(writes).toBe(0)
   })
 
   it('returns bounded tool errors for oversized results', async () => {
