@@ -462,17 +462,25 @@ until a lifecycle rule removes old versions.
 Restore by downloading an object with any S3 client, then, with Nabu stopped:
 
 ```bash
+set -e
 mkdir restore && tar -xzf nabu-backup-<timestamp>.tar.gz -C restore
-sqlite3 restore/app-data/shared-spaces.sqlite 'PRAGMA integrity_check'   # expect: ok
 mv /data/nabu/knowledge /data/nabu/knowledge.old
-mv /data/nabu/app-data /data/nabu/app-data.old
 mv restore/knowledge /data/nabu/knowledge
-mv restore/app-data /data/nabu/app-data
+
+# Only when the backup contains metadata. Opening it read-only stops sqlite3
+# from creating an empty database that would pass the check.
+if [ -f restore/app-data/shared-spaces.sqlite ]; then
+  test "$(sqlite3 -readonly restore/app-data/shared-spaces.sqlite 'PRAGMA integrity_check')" = ok
+  mv /data/nabu/app-data /data/nabu/app-data.old
+  mv restore/app-data /data/nabu/app-data
+fi
 ```
 
-Restore into empty directories rather than over the old ones, so newer notes
-and stale SQLite `-wal`/`-shm` files cannot mix with the backup. Start Nabu and
-delete the `.old` directories once it looks right.
+A backup taken before the first shared space or agent connection holds only
+the vault; the steps above then keep your current `app-data`. Restore into
+empty directories rather than over the old ones, so newer notes and stale
+SQLite `-wal`/`-shm` files cannot mix with the backup. Start Nabu and delete
+the `.old` directories once it looks right.
 
 ### Manual archive
 
