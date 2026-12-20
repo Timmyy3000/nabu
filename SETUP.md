@@ -463,14 +463,22 @@ Restore by downloading an object with any S3 client, then, with Nabu stopped:
 
 ```bash
 set -e
-mkdir restore && tar -xzf nabu-backup-<timestamp>.tar.gz -C restore
-mv /data/nabu/knowledge /data/nabu/knowledge.old
-mv restore/knowledge /data/nabu/knowledge
+test ! -e restore && test ! -e /data/nabu/knowledge.old && test ! -e /data/nabu/app-data.old
+mkdir restore
+tar -xzf nabu-backup-<timestamp>.tar.gz -C restore
+test -n "$(ls -A restore/knowledge)"
 
-# Only when the backup contains metadata. Opening it read-only stops sqlite3
-# from creating an empty database that would pass the check.
+# Validate before moving anything. Read-only stops sqlite3 from creating an
+# empty database that would pass the check.
+HAS_DB=no
 if [ -f restore/app-data/shared-spaces.sqlite ]; then
   test "$(sqlite3 -readonly restore/app-data/shared-spaces.sqlite 'PRAGMA integrity_check')" = ok
+  HAS_DB=yes
+fi
+
+mv /data/nabu/knowledge /data/nabu/knowledge.old
+mv restore/knowledge /data/nabu/knowledge
+if [ "$HAS_DB" = yes ]; then
   mv /data/nabu/app-data /data/nabu/app-data.old
   mv restore/app-data /data/nabu/app-data
 fi
