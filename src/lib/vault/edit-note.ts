@@ -38,8 +38,8 @@ function findSection(lines: string[], section: string): { start: number; end: nu
 }
 
 function frontmatterEnd(lines: string[]): number {
-  if (lines[0] !== '---') return 0
-  const close = lines.indexOf('---', 1)
+  if (lines[0]?.trimEnd() !== '---') return 0
+  const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---')
   return close === -1 ? 0 : close + 1
 }
 

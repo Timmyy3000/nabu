@@ -33,6 +33,7 @@ describe('applyNoteEdit', () => {
   it('prepends after frontmatter', () => {
     expect(applyNoteEdit('---\nt: 1\n---\nbody\n', { operation: 'prepend', content: 'top' })).toBe('---\nt: 1\n---\ntop\nbody\n')
     expect(applyNoteEdit('body', { operation: 'prepend', content: 'top' })).toBe('top\nbody')
+    expect(applyNoteEdit('---\r\nt: 1\r\n---\r\nbody\r\n', { operation: 'prepend', content: 'top' })).toBe('---\r\nt: 1\r\n---\r\ntop\nbody\r\n')
   })
 
   it('appends to the end of a section including its subsections', () => {
