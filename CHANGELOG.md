@@ -2,6 +2,17 @@
 
 All notable changes to Nabu will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Scheduled off-site backups to any S3-compatible bucket (Cloudflare R2, AWS
+  S3, MinIO, Backblaze B2). Set `NABU_BACKUP_S3_*` and Nabu uploads a
+  `tar.gz` of the vault plus a consistent snapshot of the app metadata
+  database once a day, keeping the newest 14. Interval and retention are
+  configurable. Restarts never add extra backups, and an empty vault (a lost
+  mount) is never uploaded.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added
