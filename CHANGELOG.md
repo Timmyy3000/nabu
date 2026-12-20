@@ -2,10 +2,15 @@
 
 All notable changes to Nabu will be documented in this file.
 
-## Unreleased
+## [0.8.0] - 2026-12-20
 
 ### Added
 
+- `edit_note` MCP tool for targeted edits: append or prepend (whole note or
+  within a heading section), replace a section, or find and replace exact
+  text. It writes against the revision it read and returns only the new
+  revision, so appending a line costs about 118 tokens instead of about 9.5K
+  for a full read and `update_note`.
 - Quick jump (`Ctrl+K` / `⌘K`): a command palette for notes, folders, and
   actions, with a hand-off to the full search view.
 - A neighborhood map under every note showing what links to it, what it links
@@ -34,6 +39,8 @@ All notable changes to Nabu will be documented in this file.
 - The note title no longer prints twice when the body repeats it as a heading
   after frontmatter.
 - The details panel no longer covers the note on phones.
+- The skip link reveals and focuses the note on phones instead of jumping to
+  a hidden pane.
 
 ## [0.7.4] - 2026-09-27
 
