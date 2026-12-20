@@ -459,13 +459,20 @@ host needs free disk and memory of about the vault's size. Single uploads are
 capped at 5 GB. With bucket versioning on, deleted backups keep costing storage
 until a lifecycle rule removes old versions.
 
-Restore by downloading an object with any S3 client, then:
+Restore by downloading an object with any S3 client, then, with Nabu stopped:
 
 ```bash
-tar -xzf nabu-backup-<timestamp>.tar.gz
-# copy knowledge/ into KNOWLEDGE_PATH and app-data/ into NABU_DATA_PATH,
-# with Nabu stopped
+mkdir restore && tar -xzf nabu-backup-<timestamp>.tar.gz -C restore
+sqlite3 restore/app-data/shared-spaces.sqlite 'PRAGMA integrity_check'   # expect: ok
+mv /data/nabu/knowledge /data/nabu/knowledge.old
+mv /data/nabu/app-data /data/nabu/app-data.old
+mv restore/knowledge /data/nabu/knowledge
+mv restore/app-data /data/nabu/app-data
 ```
+
+Restore into empty directories rather than over the old ones, so newer notes
+and stale SQLite `-wal`/`-shm` files cannot mix with the backup. Start Nabu and
+delete the `.old` directories once it looks right.
 
 ### Manual archive
 

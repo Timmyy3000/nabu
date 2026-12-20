@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -56,9 +56,19 @@ export function readBackupConfig(env: Record<string, string | undefined> = proce
   }
 
   const prefix = env.NABU_BACKUP_S3_PREFIX?.trim().replace(/^\/+|\/+$/g, '') ?? 'nabu-backups'
+  // Signers normalize "." and ".." in object paths, so uploads could land outside the listed prefix.
+  if (prefix.split('/').some((segment) => segment === '.' || segment === '..')) {
+    throw new Error('NABU_BACKUP_S3_PREFIX must not contain "." or ".." segments.')
+  }
+
+  const endpoint = env.NABU_BACKUP_S3_ENDPOINT!.trim().replace(/\/+$/, '')
+  const parsed = URL.canParse(endpoint) ? new URL(endpoint) : null
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error('NABU_BACKUP_S3_ENDPOINT must be an http(s) URL without embedded credentials.')
+  }
 
   return {
-    endpoint: env.NABU_BACKUP_S3_ENDPOINT!.trim().replace(/\/+$/, ''),
+    endpoint,
     bucket,
     region: env.NABU_BACKUP_S3_REGION?.trim() || 'auto',
     accessKeyId: env.NABU_BACKUP_S3_ACCESS_KEY_ID!.trim(),
@@ -71,8 +81,11 @@ export function readBackupConfig(env: Record<string, string | undefined> = proce
 
 function keyTime(key: string, prefix: string): number | null {
   const match = BACKUP_KEY.exec(key.slice(prefix.length))
-  const time = key.startsWith(prefix) && match ? Date.parse(`${match[1]}:${match[2]}:${match[3]}`) : NaN
-  return Number.isFinite(time) ? time : null
+  if (!key.startsWith(prefix) || !match) return null
+  const iso = `${match[1]}:${match[2]}:${match[3]}`
+  const time = Date.parse(iso)
+  // Round-trip rejects dates Node silently rolls over, such as Feb 31.
+  return Number.isFinite(time) && new Date(time).toISOString() === iso ? time : null
 }
 
 function decodeXml(value: string) {
@@ -133,23 +146,27 @@ function createBucket(config: BackupConfig) {
 }
 
 async function createArchive(knowledgePath: string, dataPath: string, workDir: string) {
-  if ((await readdir(knowledgePath)).length === 0) {
-    // An empty vault usually means a lost volume mount; uploading it would rotate out real backups.
-    throw new Error('Refusing to back up an empty vault. Check that KNOWLEDGE_PATH is mounted.')
-  }
   const staging = path.join(workDir, 'staging')
   // ponytail: copies the vault to get a stable snapshot to tar; stream from the live tree if disk gets tight.
-  await cp(knowledgePath, path.join(staging, 'knowledge'), {
+  await cp(await realpath(knowledgePath), path.join(staging, 'knowledge'), {
     recursive: true,
     verbatimSymlinks: true,
     filter: (source) => !VAULT_TEMP_FILE.test(source),
   })
+  const staged = await readdir(path.join(staging, 'knowledge'), { recursive: true, withFileTypes: true })
+  if (!staged.some((entry) => entry.isFile())) {
+    // An empty vault usually means a lost volume mount; uploading it would rotate out real backups.
+    throw new Error('Refusing to back up an empty vault. Check that KNOWLEDGE_PATH is mounted.')
+  }
   await mkdir(path.join(staging, 'app-data'), { recursive: true })
 
   const databasePath = path.join(dataPath, METADATA_DATABASE)
   const hasDatabase = await stat(databasePath).then(
     () => true,
-    () => false,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false
+      throw error
+    },
   )
   if (hasDatabase) {
     const db = new DatabaseSync(databasePath, { readOnly: true, timeout: 5000 })

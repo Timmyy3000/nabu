@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -68,6 +68,7 @@ const config: BackupConfig = {
 const tempRoots: string[] = []
 let knowledgePath: string
 let dataPath: string
+let writer: InstanceType<typeof DatabaseSync> | null = null
 
 async function tempDir(label: string) {
   const dir = await mkdtemp(path.join(os.tmpdir(), `nabu-backup-${label}-`))
@@ -84,12 +85,14 @@ beforeEach(async () => {
   dataPath = await tempDir('data')
   await mkdir(path.join(knowledgePath, 'ideas'), { recursive: true })
   await writeFile(path.join(knowledgePath, 'ideas', 'note.md'), '# Note\n\nhello [[other]]\n')
-  const db = new DatabaseSync(path.join(dataPath, 'shared-spaces.sqlite'))
-  db.exec("PRAGMA journal_mode = WAL; CREATE TABLE marker (value TEXT); INSERT INTO marker VALUES ('kept')")
-  db.close()
+  writer = new DatabaseSync(path.join(dataPath, 'shared-spaces.sqlite'))
+  writer.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE marker (value TEXT)')
+  writer.exec("INSERT INTO marker VALUES ('kept')")
 })
 
 afterEach(async () => {
+  writer?.close()
+  writer = null
   vi.unstubAllGlobals()
   await Promise.allSettled(tempRoots.map((root) => rm(root, { recursive: true, force: true })))
   tempRoots.length = 0
@@ -139,6 +142,24 @@ describe('readBackupConfig', () => {
     expect(() => readBackupConfig({ NABU_BACKUP_S3_BUCKET: 'b' })).toThrow(
       'NABU_BACKUP_S3_ENDPOINT, NABU_BACKUP_S3_ACCESS_KEY_ID, NABU_BACKUP_S3_SECRET_ACCESS_KEY',
     )
+  })
+
+  it('rejects prefixes with dot segments and endpoints with embedded credentials', () => {
+    const base = {
+      NABU_BACKUP_S3_BUCKET: 'b',
+      NABU_BACKUP_S3_ENDPOINT: 'https://s3.example.com',
+      NABU_BACKUP_S3_ACCESS_KEY_ID: 'id',
+      NABU_BACKUP_S3_SECRET_ACCESS_KEY: 'secret',
+    }
+    expect(() => readBackupConfig({ ...base, NABU_BACKUP_S3_PREFIX: 'foo/../prod' })).toThrow('NABU_BACKUP_S3_PREFIX')
+    let message = ''
+    try {
+      readBackupConfig({ ...base, NABU_BACKUP_S3_ENDPOINT: 'https://user:hunter2@s3.example.com' })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toContain('NABU_BACKUP_S3_ENDPOINT')
+    expect(message).not.toContain('hunter2')
   })
 
   it('rejects non-positive retention and interval', () => {
@@ -231,6 +252,7 @@ describe('runBackupIfDue', () => {
     const s3 = installFakeS3('backups')
     s3.objects.set(backupKey('2099-01-01T00:00:00.000Z'), new Uint8Array([1]))
     s3.objects.set('nabu/nabu-backup-2026-13-45T00-00-00.000Z.tar.gz', new Uint8Array([1]))
+    s3.objects.set('nabu/nabu-backup-2026-02-31T00-00-00.000Z.tar.gz', new Uint8Array([1]))
 
     const result = await runBackupIfDue(
       { ...config, retain: 1 },
@@ -238,7 +260,7 @@ describe('runBackupIfDue', () => {
     )
 
     expect(result).toEqual({ status: 'created', key: backupKey('2026-12-20T03:00:00.000Z'), pruned: [] })
-    expect(s3.objects.size).toBe(3)
+    expect(s3.objects.size).toBe(4)
   })
 
   it('refuses to upload an empty vault so a lost mount cannot rotate out real backups', async () => {
@@ -253,6 +275,33 @@ describe('runBackupIfDue', () => {
       ),
     ).rejects.toThrow('Refusing to back up an empty vault')
     expect([...s3.objects.keys()]).toEqual([backupKey('2026-12-18T03:00:00.000Z')])
+  })
+
+  it('refuses a vault that holds only empty folders and in-progress temp files', async () => {
+    installFakeS3('backups')
+    const hollowVault = await tempDir('hollow-vault')
+    await mkdir(path.join(hollowVault, 'empty', 'nested'), { recursive: true })
+    await writeFile(path.join(hollowVault, '.a.md.0b6f2c1e-1f7a-4c39-9a8d-5f0e7f1b2c3d.tmp'), 'partial')
+
+    await expect(
+      runBackupIfDue(config, { knowledgePath: hollowVault, dataPath, now: new Date() }),
+    ).rejects.toThrow('Refusing to back up an empty vault')
+  })
+
+  it('backs up the contents of a symlinked vault root', async () => {
+    const s3 = installFakeS3('backups')
+    const linkParent = await tempDir('vault-link')
+    const linkedVault = path.join(linkParent, 'vault')
+    await symlink(knowledgePath, linkedVault, 'junction')
+
+    const result = await runBackupIfDue(config, { knowledgePath: linkedVault, dataPath, now: new Date() })
+
+    const extracted = await tempDir('extract-link')
+    await writeFile(path.join(extracted, 'b.tar.gz'), s3.objects.get(result.key)!)
+    await tar.extract({ file: path.join(extracted, 'b.tar.gz'), cwd: extracted })
+    expect(await readFile(path.join(extracted, 'knowledge', 'ideas', 'note.md'), 'utf8')).toBe(
+      '# Note\n\nhello [[other]]\n',
+    )
   })
 
   it('leaves in-progress vault temp files out of the archive', async () => {
