@@ -4,6 +4,37 @@ All notable changes to Nabu will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Quick jump (`Ctrl+K` / `⌘K`): a command palette for notes, folders, and
+  actions, with a hand-off to the full search view.
+- A neighborhood map under every note showing what links to it, what it links
+  to, and related notes, without opening the details panel.
+- Agent visibility in the browser UI: agent authors are marked on the note,
+  folders leased to agents are marked in the tree and listed in the spine,
+  and notes inside a shared space say that agents can read or write there.
+- The open note refreshes when another writer changes it through the API or
+  MCP, and the editor warns before a save would conflict.
+- A phone layout that shows one pane at a time with a bottom switcher.
+
+### Changed
+
+- Each pane of the vault page scrolls on its own; the folder tree collapses,
+  subfolders are listed above a folder's notes, and breadcrumb folders are links.
+- Note headings use a serif scale, tables and code blocks are styled, and
+  unresolved wiki links render as dim marks instead of raw brackets.
+- The details panel holds metadata and references only, opens beside the note
+  instead of over it, and is removed from the page when closed.
+- Secondary text colors now meet WCAG AA, focus is a visible outline, and a
+  skip link jumps to the note.
+- The theme switch moved from a floating panel into the spine footer.
+
+### Fixed
+
+- The note title no longer prints twice when the body repeats it as a heading
+  after frontmatter.
+- The details panel no longer covers the note on phones.
+
 ## [0.7.4] - 2026-09-27
 
 ### Added

@@ -1123,7 +1123,7 @@ button.tree-toggle:hover {
 .hood-map {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
 }
 
 .hood-label {
@@ -1222,6 +1222,7 @@ button.tree-toggle:hover {
 
 .hood-center {
   position: relative;
+  align-self: center;
   max-width: 11rem;
   margin: 22px 14px 0;
   padding: 8px 12px;
