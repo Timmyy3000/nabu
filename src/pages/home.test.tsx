@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomePage } from './home'
 
 const navigate = vi.hoisted(() => vi.fn())
+const invalidate = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', () => ({
   useBlocker: vi.fn(),
-  useRouter: () => ({ invalidate: vi.fn().mockResolvedValue(undefined) }),
+  useRouter: () => ({ invalidate }),
   Link: ({ children, to, search, ...props }: ComponentProps<'a'> & { to?: string; search?: unknown }) => {
     const href = typeof to === 'string' ? to : '/'
     const previousSearch = {
@@ -191,6 +192,8 @@ function buildBrowseFixture() {
 
 beforeEach(() => {
   navigate.mockClear()
+  invalidate.mockReset()
+  invalidate.mockResolvedValue(undefined)
   Object.defineProperty(window.navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
@@ -198,6 +201,17 @@ beforeEach(() => {
   writeText.mockClear()
   vi.stubGlobal('fetch', vi.fn())
 })
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+function noteOnDisk(rawContentHash: string) {
+  return new Response(JSON.stringify({ note: { rawMarkdown: '# Alpha\n\nWritten by an agent.', rawContentHash } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+}
 
 describe('HomePage', () => {
   it('renders the redesigned browse UI when no query is active', () => {
@@ -776,6 +790,90 @@ describe('HomePage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /open quick jump/i }))
     expect(screen.getByRole('dialog', { name: 'quick jump' })).toBeInTheDocument()
+  })
+
+  it('marks folders leased to agents in the tree, the spine and on the note', () => {
+    render(
+      <HomePage
+        browse={buildBrowseFixture()}
+        search={null}
+        searchPathInput=""
+        searchTagInput=""
+        sharedSpaces={[
+          { sharedSpaceId: 'space-1', rootPath: 'ideas', permissions: ['read', 'write'], sharedSpaceExpiresAt: '2027-01-05T12:00:00.000Z', revokedAt: null },
+        ]}
+      />,
+    )
+
+    const tree = within(screen.getByRole('navigation', { name: 'folders' }))
+    expect(tree.getByRole('link', { name: /ideas.*shared with agents/i })).toBeInTheDocument()
+
+    const agents = within(screen.getByRole('region', { name: 'agents' }))
+    expect(JSON.parse(agents.getByRole('link', { name: 'ideas' }).getAttribute('data-search-value') ?? '{}')).toMatchObject({ folder: 'ideas' })
+    expect(agents.getByText(/read, write/)).toHaveTextContent('until Jan 5, 2027')
+    expect(agents.getByRole('link', { name: 'connect an agent' })).toHaveAttribute('href', '/settings/agents')
+
+    expect(screen.getByText(/agents can read and write here/i)).toBeInTheDocument()
+  })
+
+  it('says so when nothing is shared, and hides the agents section on a read-only share', () => {
+    const { unmount } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(within(screen.getByRole('region', { name: 'agents' })).getByText(/no folder is shared with an agent yet/i)).toBeInTheDocument()
+    unmount()
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" shareToken="read-secret" />)
+    expect(screen.queryByRole('region', { name: 'agents' })).not.toBeInTheDocument()
+  })
+
+  it('refreshes the open note when it changes on disk', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(noteOnDisk('written-by-agent-hash')))
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    expect(screen.queryByText(/changed on disk/i)).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+
+    expect(fetch).toHaveBeenCalledWith('/api/vault/notes/by-path?path=ideas%2Falpha.md')
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/changed on disk/i)).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(invalidate).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the note alone while the copy on disk is unchanged', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(noteOnDisk('alpha-raw-hash')))
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(screen.queryByText(/changed on disk/i)).not.toBeInTheDocument()
+  })
+
+  it('warns the editor early instead of replacing a draft when the note changes underneath it', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(noteOnDisk('written-by-agent-hash')))
+
+    render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    fireEvent.click(screen.getByRole('button', { name: /edit note/i }))
+    fireEvent.change(screen.getByRole('textbox', { name: /markdown editor/i }), { target: { value: '# Alpha\n\nMy draft.' } })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(/changed on disk while you were editing/i)
+    expect(screen.getByRole('textbox', { name: /markdown editor/i })).toHaveValue('# Alpha\n\nMy draft.')
   })
 
   it('renders an optional tag filter input', () => {

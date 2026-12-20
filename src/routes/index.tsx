@@ -94,6 +94,27 @@ const loadVaultSearch = createServerFn({ method: 'POST' })
     }
   })
 
+// Folders currently leased to agents, so the owner can see who else is in the vault.
+const loadSharedSpaces = createServerFn({ method: 'POST' }).handler(async () => {
+  const { getRequest } = await import('@tanstack/react-start/server')
+  const request = getRequest()
+  const { getSharedSpaceService, requireSharedSpaceOwner } = await import('../lib/shared-spaces/http')
+
+  try {
+    const auth = await requireSharedSpaceOwner(request)
+    if (auth.response || !auth.principal) {
+      return []
+    }
+
+    const now = Date.now()
+    const spaces = await getSharedSpaceService(request).listSharedSpaces({ ownerPrincipalId: auth.principal.principalId })
+    return spaces.filter((space) => !space.revokedAt && Date.parse(space.sharedSpaceExpiresAt) > now)
+  } catch {
+    // The list is context, never a reason to fail the page.
+    return []
+  }
+})
+
 export const Route = createFileRoute('/')({
   beforeLoad: async ({ location }) => {
     const token = new URLSearchParams(location.searchStr).get('token') ?? ''
@@ -153,11 +174,12 @@ export const Route = createFileRoute('/')({
         searchPathInput: deps.searchPath,
         searchTagInput: deps.searchTag,
         shareToken: deps.token,
+        sharedSpaces: [],
         unavailable: page == null,
       }
     }
 
-    const [browse, search] = await Promise.all([
+    const [browse, search, sharedSpaces] = await Promise.all([
       loadVaultBrowse({
         data: {
           folder: deps.folder,
@@ -173,6 +195,7 @@ export const Route = createFileRoute('/')({
           token: deps.token,
         },
       }),
+      deps.token ? [] : loadSharedSpaces(),
     ])
 
     if (!browse) {
@@ -182,6 +205,7 @@ export const Route = createFileRoute('/')({
         searchPathInput: deps.searchPath,
         searchTagInput: deps.searchTag,
         shareToken: deps.token,
+        sharedSpaces: [],
         unavailable: true,
       }
     }
@@ -192,6 +216,7 @@ export const Route = createFileRoute('/')({
       searchPathInput: deps.searchPath,
       searchTagInput: deps.searchTag,
       shareToken: deps.token,
+      sharedSpaces,
       unavailable: false,
     }
   },
@@ -225,6 +250,7 @@ function RouteComponent() {
       searchPathInput={data.searchPathInput}
       searchTagInput={data.searchTagInput}
       shareToken={data.shareToken}
+      sharedSpaces={data.sharedSpaces}
     />
   )
 }

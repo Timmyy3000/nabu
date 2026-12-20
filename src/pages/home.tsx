@@ -7,7 +7,9 @@ import { isAgentAuthor } from '../components/authors'
 import { CommandPalette } from '../components/command-palette'
 import { NoteConnections } from '../components/note-connections'
 import { applyTheme, nextTheme, readTheme, type ThemeName } from '../components/theme'
+import { useNoteWatch } from '../components/use-note-watch'
 import { folderSearch, getParentFolderPath, noteSearch, withShareToken } from '../components/vault-links'
+import type { SharedSpaceDetails } from '../lib/shared-spaces/types'
 import type { VaultNoteLink } from '../lib/vault/parse-note'
 import type { VaultBrowseData, VaultFolderTreeNode, VaultSearchResponse } from '../lib/vault/service'
 
@@ -308,18 +310,22 @@ function DetailsDrawer({ browse }: { browse: VaultBrowseData }) {
   )
 }
 
+const NO_SHARED_SPACES: SharedSpaceDetails[] = []
+
 export function HomePage({
   browse,
   search,
   searchPathInput,
   searchTagInput,
   shareToken = '',
+  sharedSpaces = NO_SHARED_SPACES,
 }: {
   browse: VaultBrowseData
   search: VaultSearchResponse | null
   searchPathInput: string
   searchTagInput: string
   shareToken?: string
+  sharedSpaces?: SharedSpaceDetails[]
 }) {
   const folderTitle = folderLabel(browse.folder.path)
   const searchActive = search?.normalizedQuery ? true : false
@@ -332,6 +338,7 @@ export function HomePage({
   const [filtersOpen, setFiltersOpen] = useState(Boolean(searchPathInput || searchTagInput))
   const [theme, setTheme] = useState<ThemeName>(readTheme)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [changedOnDisk, setChangedOnDisk] = useState<{ relPath: string; at: string; whileEditing: boolean } | null>(null)
   const [jumpHint] = useState(() => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'ctrl K'))
   const [editingNotePath, setEditingNotePath] = useState<string | null>(null)
   const [editorValue, setEditorValue] = useState('')
@@ -389,6 +396,7 @@ export function HomePage({
 
       setEditorBaseValue(editorValue)
       setEditorSaveState('saved')
+      setChangedOnDisk(null)
       await router.invalidate()
       setEditingNotePath(null)
       setEditorValue('')
@@ -427,6 +435,7 @@ export function HomePage({
       setEditorRevision(payload.note.rawContentHash)
       setEditorSaveState('idle')
       setEditorError(null)
+      setChangedOnDisk(null)
     } catch {
       setEditorSaveState('error')
       setEditorError('Unable to reload note')
@@ -438,6 +447,7 @@ export function HomePage({
       return
     }
 
+    setChangedOnDisk(null)
     setEditingNotePath(browse.note.relPath)
     setEditorValue(browse.note.rawMarkdown)
     setEditorBaseValue(browse.note.rawMarkdown)
@@ -560,6 +570,27 @@ export function HomePage({
   const noteReadTime = browse.note ? estimateReadTime(browse.note.body) : null
 
   const note = browse.note
+  const sharedRoots = new Set(sharedSpaces.map((space) => space.rootPath))
+  const noteSpace = note ? sharedSpaces.find((space) => note.relPath.startsWith(`${space.rootPath}/`)) : undefined
+  const diskChange = changedOnDisk && changedOnDisk.relPath === note?.relPath ? changedOnDisk : null
+
+  useNoteWatch({
+    relPath: note?.relPath ?? null,
+    hash: note?.rawContentHash ?? null,
+    shareToken,
+    onChange: () => {
+      if (!note) {
+        return
+      }
+
+      const at = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date())
+      setChangedOnDisk({ relPath: note.relPath, at, whileEditing: editing })
+      if (!editing) {
+        void router.invalidate()
+      }
+    },
+  })
+
   const subfolders = searchActive ? [] : browse.folder.folders
   const activeFilters = [search?.path ? `in ${search.path}` : null, search?.tag ? `#${search.tag}` : null].filter(Boolean)
 
@@ -606,6 +637,11 @@ export function HomePage({
           )}
           <Link to="/" search={() => folderSearch(node.path, shareToken)} className="tree-link" aria-current={isActive ? 'page' : undefined}>
             <span className="tree-name">{label}</span>
+            {sharedRoots.has(node.path) ? (
+              <span className="wedge-mark" title="shared with agents">
+                <span className="sr-only">shared with agents</span>
+              </span>
+            ) : null}
             <span className="tree-count">{node.noteCount}</span>
           </Link>
         </div>
@@ -674,6 +710,30 @@ export function HomePage({
           <p className="section-label">folders</p>
           <ul className="tree-list">{renderTreeNode(browse.tree)}</ul>
         </nav>
+
+        {!readOnly ? (
+          <section className="spine-section spine-agents" aria-label="agents">
+            <p className="section-label">agents</p>
+            {sharedSpaces.length > 0 ? (
+              <ul className="shared-list">
+                {sharedSpaces.map((space) => (
+                  <li key={space.sharedSpaceId}>
+                    <Link to="/" className="shared-root" search={() => folderSearch(space.rootPath, shareToken)}>
+                      <span className="wedge-mark" aria-hidden="true" />
+                      {space.rootPath}
+                    </Link>
+                    <span className="meta-inline">
+                      {space.permissions.join(', ')} · until {formatDate(space.sharedSpaceExpiresAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="empty-hint">No folder is shared with an agent yet.</p>
+            )}
+            <Link to="/settings/agents" className="spine-link">connect an agent</Link>
+          </section>
+        ) : null}
 
         <footer className="spine-footer">
           {!readOnly ? <Link to="/settings/agents" className="spine-link">settings</Link> : null}
@@ -794,6 +854,9 @@ export function HomePage({
                 <span className="breadcrumb-leaf" aria-current="page">{note.relPath.split('/').pop()}</span>
               </nav>
               <div className="reader-tools">
+                <span className="live-status" aria-live="polite">
+                  {diskChange && !diskChange.whileEditing ? `changed on disk, refreshed ${diskChange.at}` : ''}
+                </span>
                 <button type="button" className="tool-button" aria-label="Copy note path" title={note.relPath} onClick={() => copyNotePath(note.relPath)}>
                   {copiedFor === note.relPath ? 'copied' : 'copy path'}
                 </button>
@@ -834,6 +897,12 @@ export function HomePage({
                     ) : null}
                     {noteDate ? <span>{noteDate}</span> : null}
                     <span>{noteReadTime} read</span>
+                    {noteSpace ? (
+                      <span className="shared-badge">
+                        <span className="wedge-mark" aria-hidden="true" />
+                        agents can {noteSpace.permissions.includes('write') ? 'read and write' : 'read'} here
+                      </span>
+                    ) : null}
                   </div>
                   {note.tags.length > 0 ? (
                     <div className="tag-row">
@@ -857,6 +926,14 @@ export function HomePage({
                         save
                       </button>
                     </div>
+                    {diskChange?.whileEditing && editorSaveState !== 'conflict' ? (
+                      <div className="editor-error" role="alert">
+                        <p>This note changed on disk while you were editing. Saving will be refused until you reload, so copy your draft first if you want to keep it.</p>
+                        <button type="button" className="text-button" onClick={() => void reloadLatestNote()}>
+                          reload latest
+                        </button>
+                      </div>
+                    ) : null}
                     <label htmlFor="note-markdown-editor" className="sr-only">
                       Markdown editor
                     </label>

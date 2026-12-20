@@ -1362,6 +1362,59 @@ button.tree-toggle:hover {
   line-height: 1.6;
 }
 
+/* ── Agents in the space ─────────────────────────────────────────── */
+
+.shared-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.shared-list li {
+  display: grid;
+  gap: 1px;
+}
+
+.shared-root {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.shared-root:hover {
+  color: var(--accent);
+}
+
+.shared-list .meta-inline {
+  padding-left: 16px;
+}
+
+.spine-agents .empty-hint {
+  margin: 0 0 8px;
+}
+
+.shared-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-status {
+  color: var(--accent);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.editor-toolbar + .editor-error {
+  margin: 0 0 10px;
+}
+
 /* ── Quick jump ──────────────────────────────────────────────────── */
 
 .kbd-hint {
