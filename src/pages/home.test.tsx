@@ -214,6 +214,18 @@ function noteOnDisk(rawContentHash: string) {
 }
 
 describe('HomePage', () => {
+  it('skip link brings the reader back on phones and focuses it', () => {
+    const { container } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
+    const shell = container.querySelector('.vault-shell')
+    fireEvent.click(screen.getByRole('button', { name: /folders/i }))
+    expect(shell).toHaveAttribute('data-pane', 'tree')
+
+    fireEvent.click(screen.getByRole('link', { name: /skip to note/i }))
+
+    expect(shell).toHaveAttribute('data-pane', 'reader')
+    expect(document.activeElement).toBe(container.querySelector('#reader'))
+  })
+
   it('renders the redesigned browse UI when no query is active', () => {
     const { container } = render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
 

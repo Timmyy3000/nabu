@@ -1,6 +1,7 @@
 import { Link, useBlocker, useNavigate, useRouter } from '@tanstack/react-router'
 import type { FormEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isAgentAuthor } from '../components/authors'
@@ -654,7 +655,18 @@ export function HomePage({
 
   return (
     <div className="vault-shell" data-pane={pane}>
-      <a href="#reader" className="skip-link">skip to note</a>
+      <a
+        href="#reader"
+        className="skip-link"
+        onClick={(event) => {
+          // On phones the reader pane is hidden until selected, and a hidden target cannot take focus.
+          event.preventDefault()
+          flushSync(() => setPane('reader'))
+          document.getElementById('reader')?.focus()
+        }}
+      >
+        skip to note
+      </a>
 
       <aside className="vault-pane vault-spine" aria-label="vault">
         <header className="spine-header">
