@@ -12,7 +12,7 @@ export default defineConfig({
     tsconfigPaths({ projects: ['./tsconfig.json'] }),
     tailwindcss(),
     tanstackStart(),
-    nitro(),
+    nitro({ plugins: ['./src/server/backup-plugin.ts'] }),
     viteReact(),
   ],
   server: {

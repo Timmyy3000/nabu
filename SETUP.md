@@ -428,7 +428,71 @@ Recommended backup habits:
 - occasional off-server copy
 - test restore at least once
 
-Example simple archive job:
+### Built-in S3 backups
+
+Nabu can push backups to any S3-compatible bucket on its own. Setting
+`NABU_BACKUP_S3_BUCKET` turns it on:
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `NABU_BACKUP_S3_BUCKET` | unset (off) | Bucket name. Use a bucket or prefix only Nabu writes to. |
+| `NABU_BACKUP_S3_ENDPOINT` | required | R2: `https://<account-id>.r2.cloudflarestorage.com`. AWS: `https://s3.<region>.amazonaws.com`. MinIO: your server URL. |
+| `NABU_BACKUP_S3_ACCESS_KEY_ID` | required | Needs object read, write, delete, and list on the bucket. |
+| `NABU_BACKUP_S3_SECRET_ACCESS_KEY` | required | |
+| `NABU_BACKUP_S3_REGION` | `auto` | `auto` for R2. The bucket's region for AWS. |
+| `NABU_BACKUP_S3_PREFIX` | `nabu-backups` | Folder inside the bucket. |
+| `NABU_BACKUP_INTERVAL_HOURS` | `24` | Minimum time between backups. |
+| `NABU_BACKUP_RETAIN` | `14` | Backups kept. Older ones are deleted after a successful upload. |
+
+Each backup is one object,
+`<prefix>/nabu-backup-<UTC timestamp>.tar.gz`, containing `knowledge/` (the
+vault) and `app-data/shared-spaces.sqlite` (a consistent snapshot taken with
+`VACUUM INTO`). Nabu checks hourly and uploads when the newest backup is older
+than the interval, so restarts and redeploys never add extra backups. Only
+objects matching that name pattern are counted or pruned. It refuses to upload
+an empty vault, so a lost volume mount cannot rotate out good backups.
+Failures are logged with a `[nabu] Backup failed` prefix and retried on the
+next hourly check.
+
+The archive is built in a temp directory and uploaded in one request, so the
+host needs free disk and memory of about the vault's size. Single uploads are
+capped at 5 GB. With bucket versioning on, deleted backups keep costing storage
+until a lifecycle rule removes old versions.
+
+Restore by downloading an object with any S3 client, then, with Nabu stopped:
+
+```bash
+set -e
+test ! -e restore
+test ! -e /data/nabu/knowledge.old
+test ! -e /data/nabu/app-data.old
+mkdir restore
+tar -xzf nabu-backup-<timestamp>.tar.gz -C restore
+test -n "$(ls -A restore/knowledge)"
+
+# Validate before moving anything. Read-only stops sqlite3 from creating an
+# empty database that would pass the check.
+HAS_DB=no
+if [ -f restore/app-data/shared-spaces.sqlite ]; then
+  test "$(sqlite3 -readonly restore/app-data/shared-spaces.sqlite 'PRAGMA integrity_check')" = ok
+  HAS_DB=yes
+fi
+
+mv /data/nabu/knowledge /data/nabu/knowledge.old
+mv restore/knowledge /data/nabu/knowledge
+if [ "$HAS_DB" = yes ]; then
+  mv /data/nabu/app-data /data/nabu/app-data.old
+  mv restore/app-data /data/nabu/app-data
+fi
+```
+
+A backup taken before the first shared space or agent connection holds only
+the vault; the steps above then keep your current `app-data`. Restore into
+empty directories rather than over the old ones, so newer notes and stale
+SQLite `-wal`/`-shm` files cannot mix with the backup. Start Nabu and delete
+the `.old` directories once it looks right.
+
+### Manual archive
 
 ```bash
 tar -czf /data/nabu/backups/nabu-knowledge-$(date +%F).tar.gz /data/nabu/knowledge
