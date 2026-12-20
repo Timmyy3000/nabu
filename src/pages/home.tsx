@@ -3,16 +3,12 @@ import type { FormEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { isAgentAuthor } from '../components/authors'
+import { NoteConnections } from '../components/note-connections'
 import { applyTheme, nextTheme, readTheme, type ThemeName } from '../components/theme'
 import { folderSearch, getParentFolderPath, noteSearch, withShareToken } from '../components/vault-links'
 import type { VaultNoteLink } from '../lib/vault/parse-note'
-import type {
-  VaultBacklink,
-  VaultBrowseData,
-  VaultFolderTreeNode,
-  VaultNoteNeighborhood,
-  VaultSearchResponse,
-} from '../lib/vault/service'
+import type { VaultBrowseData, VaultFolderTreeNode, VaultSearchResponse } from '../lib/vault/service'
 
 function buildNoteHref(relPath: string, slug: string, shareToken = ''): string {
   const params = new URLSearchParams({
@@ -162,10 +158,6 @@ function estimateReadTime(text: string): string {
   return `${minutes} min`
 }
 
-function formatReason(reason: string): string {
-  return reason.replace(/-/g, ' ')
-}
-
 type EditorSaveState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict'
 
 function editorStatusLabel(state: EditorSaveState, dirty: boolean): string {
@@ -278,53 +270,17 @@ function breadcrumbFolders(relPath: string, treeRootPath: string) {
   return crumbs
 }
 
-function getOutgoingLinkLabel(link: VaultNoteNeighborhood['outgoing'][number]): string {
-  return link.text || link.targetTitle || link.targetSlug
-}
-
-function BacklinkList({ links, shareToken = '' }: { links: VaultBacklink[]; shareToken?: string }) {
-  if (links.length === 0) {
-    return <p className="empty-copy">none</p>
-  }
-
-  return (
-    <ul className="drawer-list">
-      {links.map((link) => (
-        <li key={`${link.sourceRelPath}:${link.raw}`}>
-          <Link
-            to="/"
-            search={() => withShareToken({ folder: getParentFolderPath(link.sourceRelPath), note: link.sourceSlug, q: '', searchPath: '', searchTag: '' }, shareToken)}
-          >
-            {link.sourceTitle}
-          </Link>
-          <p className="meta-inline">{link.sourceRelPath}</p>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function DetailsDrawer({
-  browse,
-  neighborhood,
-  shareToken = '',
-}: {
-  browse: VaultBrowseData
-  neighborhood: VaultNoteNeighborhood | null
-  shareToken?: string
-}) {
+function DetailsDrawer({ browse }: { browse: VaultBrowseData }) {
   if (!browse.note) {
     return null
   }
-
-  const metadataRows = buildMetadataRows(browse)
 
   return (
     <aside id="note-details" className="details-drawer" aria-label="note details">
       <section className="drawer-section">
         <p className="section-label">metadata</p>
         <dl className="metadata-grid">
-          {metadataRows.map((row) => (
+          {buildMetadataRows(browse).map((row) => (
             <div key={row.key} className="metadata-row">
               <dt>{row.label}</dt>
               <dd>{row.value}</dd>
@@ -334,90 +290,18 @@ function DetailsDrawer({
       </section>
 
       <section className="drawer-section">
-        <p className="section-label">neighborhood</p>
-        <div className="stat-grid">
-          <div className="stat-tile">
-            <strong>{neighborhood?.stats.outgoingResolvedCount ?? browse.note.outgoingLinks.length}</strong>
-            <span>resolved outgoing</span>
-          </div>
-          <div className="stat-tile">
-            <strong>{neighborhood?.stats.backlinkCount ?? browse.note.backlinks.length}</strong>
-            <span>backlinks</span>
-          </div>
-          <div className="stat-tile">
-            <strong>{neighborhood?.stats.unresolvedOutgoingCount ?? 0}</strong>
-            <span>unresolved links</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="drawer-section">
-        <p className="section-label">linked from</p>
-        <BacklinkList links={neighborhood?.backlinks ?? browse.note.backlinks} shareToken={shareToken} />
-      </section>
-
-      <section className="drawer-section">
-        <p className="section-label">outgoing</p>
-        <ul className="drawer-list">
-          {(neighborhood?.outgoing ?? []).map((link) => (
-            <li key={`${link.targetRelPath}:${link.raw}`}>
-              <Link
-                to="/"
-                search={() => withShareToken({ folder: getParentFolderPath(link.targetRelPath), note: link.targetSlug, q: '', searchPath: '', searchTag: '' }, shareToken)}
-              >
-                {getOutgoingLinkLabel(link)}
-              </Link>
-              <p className="meta-inline">{link.targetRelPath}</p>
-            </li>
-          ))}
-          {!neighborhood?.outgoing.length ? <li className="empty-copy">none</li> : null}
-        </ul>
-      </section>
-
-      {neighborhood?.unresolvedOutgoing.length ? (
-        <section className="drawer-section">
-          <p className="section-label">unresolved links</p>
-          <p className="drawer-note">Links found in the note body that do not currently resolve to another note in the vault.</p>
+        <p className="section-label">references</p>
+        {browse.note.references.length > 0 ? (
           <ul className="drawer-list">
-            {neighborhood.unresolvedOutgoing.map((link) => (
-              <li key={`${link.kind}:${link.raw}`}>
-                {link.inaccessible ? <span className="inaccessible-link">{link.text ?? 'Non-accessible link'}</span> : <code>{link.raw}</code>}
+            {browse.note.references.map((reference) => (
+              <li key={reference}>
+                <code>{reference}</code>
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
-
-      <section className="drawer-section">
-        <p className="section-label">related</p>
-        <ul className="drawer-list">
-          {(neighborhood?.relatedNotes ?? []).map((note) => (
-            <li key={note.relPath}>
-              <Link
-                to="/"
-                search={() => withShareToken({ folder: getParentFolderPath(note.relPath), note: note.slug, q: '', searchPath: '', searchTag: '' }, shareToken)}
-              >
-                {note.title}
-              </Link>
-              <p className="meta-inline">
-                {note.connectionCount} · {note.reasons.map(formatReason).join(', ')}
-              </p>
-            </li>
-          ))}
-          {!neighborhood?.relatedNotes.length ? <li className="empty-copy">none</li> : null}
-        </ul>
-      </section>
-
-      <section className="drawer-section">
-        <p className="section-label">references</p>
-        <ul className="drawer-list">
-          {browse.note.references.map((reference) => (
-            <li key={reference}>
-              <code>{reference}</code>
-            </li>
-          ))}
-          {browse.note.references.length === 0 ? <li className="empty-copy">none</li> : null}
-        </ul>
+        ) : (
+          <p className="empty-hint">No references in this note's frontmatter.</p>
+        )}
       </section>
     </aside>
   )
@@ -927,9 +811,23 @@ export function HomePage({
               <div className="reader-article">
                 <header className="reader-header">
                   <h1>{note.title}</h1>
-                  <p className="reader-meta">
-                    {[note.authors.join(', '), noteDate, noteReadTime].filter(Boolean).join(' · ')}
-                  </p>
+                  <div className="reader-meta">
+                    {note.authors.length > 0 ? (
+                      <ul className="author-list" aria-label="authors">
+                        {note.authors.map((author) => {
+                          const agent = isAgentAuthor(author)
+                          return (
+                            <li key={author} className={agent ? 'author-chip is-agent' : 'author-chip'}>
+                              {author}
+                              {agent ? <span className="sr-only"> (agent)</span> : null}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : null}
+                    {noteDate ? <span>{noteDate}</span> : null}
+                    <span>{noteReadTime} read</span>
+                  </div>
                   {note.tags.length > 0 ? (
                     <div className="tag-row">
                       {note.tags.map((tag) => renderTagChip(tag, browse, activeTag, `reader:${tag}`, shareToken))}
@@ -985,9 +883,13 @@ export function HomePage({
                     <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{renderedMarkdown}</ReactMarkdown>
                   </div>
                 )}
+
+                {!editing ? (
+                  <NoteConnections title={note.title} neighborhood={browse.noteNeighborhood} fallbackBacklinks={note.backlinks} shareToken={shareToken} />
+                ) : null}
               </div>
 
-              {detailsOpen && !editing ? <DetailsDrawer browse={browse} neighborhood={browse.noteNeighborhood} shareToken={shareToken} /> : null}
+              {detailsOpen && !editing ? <DetailsDrawer browse={browse} /> : null}
             </div>
           </>
         ) : (

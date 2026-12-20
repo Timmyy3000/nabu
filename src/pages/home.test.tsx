@@ -424,7 +424,7 @@ describe('HomePage', () => {
     expect(container.querySelector('img[src="https://example.com/remote.png"]')).not.toBeInTheDocument()
   })
 
-  it('reveals note details, metadata, backlinks, outgoing links, and related notes in the details drawer', () => {
+  it('keeps metadata and references behind the details button', () => {
     render(<HomePage browse={buildBrowseFixture()} search={null} searchPathInput="" searchTagInput="" />)
 
     const detailsButton = screen.getByRole('button', { name: /details/i })
@@ -434,16 +434,70 @@ describe('HomePage', () => {
     fireEvent.click(detailsButton)
 
     expect(detailsButton).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText(/metadata/i)).toBeInTheDocument()
-    expect(screen.getByText('Claude')).toBeInTheDocument()
-    expect(screen.getByText('https://usedocsyde.com')).toBeInTheDocument()
-    expect(screen.getByText(/linked from/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/resolved outgoing/i).length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: 'Roadmap Doc' })).toBeInTheDocument()
-    expect(screen.getAllByText(/unresolved links/i).length).toBeGreaterThan(0)
-    expect(screen.getByText('[[missing-note]]')).toBeInTheDocument()
-    expect(screen.getByText(/related/i)).toBeInTheDocument()
-    expect(screen.getByText('draft')).toBeInTheDocument()
+    const details = within(screen.getByRole('complementary', { name: 'note details' }))
+    expect(details.getByText(/metadata/i)).toBeInTheDocument()
+    expect(details.getByText('Claude')).toBeInTheDocument()
+    expect(details.getByText('https://usedocsyde.com')).toBeInTheDocument()
+    expect(details.getByText('draft')).toBeInTheDocument()
+    expect(details.getByText('projects/roadmap.md')).toBeInTheDocument()
+    expect(details.queryByText(/linked from/i)).not.toBeInTheDocument()
+  })
+
+  it('draws the note neighborhood under the note without opening details', () => {
+    const browse = buildBrowseFixture()
+    browse.noteNeighborhood.relatedNotes.push({
+      relPath: 'ideas/gamma.md',
+      slug: 'gamma',
+      title: 'Gamma',
+      connectionCount: 1,
+      reasons: ['shared-folder'],
+    })
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const map = within(screen.getByRole('region', { name: 'connections' }))
+
+    const backlink = within(map.getByRole('list', { name: /linked from/ })).getByRole('link', { name: 'Roadmap' })
+    expect(JSON.parse(backlink.getAttribute('data-search-value') ?? '{}')).toMatchObject({ folder: 'projects', note: 'roadmap' })
+
+    const outgoing = within(map.getByRole('list', { name: /links to/ }))
+    expect(outgoing.getByRole('link', { name: 'Beta' })).toBeInTheDocument()
+    expect(outgoing.getByRole('link', { name: 'Roadmap' })).toBeInTheDocument()
+    expect(outgoing.getByText('[[missing-note]]')).toBeInTheDocument()
+
+    // Notes already on the map are not repeated as related.
+    const related = within(map.getByRole('list', { name: /related/ }))
+    expect(related.getByRole('link', { name: 'Gamma' })).toBeInTheDocument()
+    expect(related.queryByRole('link', { name: 'Roadmap' })).not.toBeInTheDocument()
+  })
+
+  it('invites a first link when the note has no connections', () => {
+    const browse = buildBrowseFixture()
+    browse.note.backlinks = []
+    browse.noteNeighborhood = {
+      ...browse.noteNeighborhood,
+      outgoing: [],
+      backlinks: [],
+      unresolvedOutgoing: [],
+      relatedNotes: [],
+    }
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+
+    expect(within(screen.getByRole('region', { name: 'connections' })).getByText(/nothing links here yet/i)).toBeInTheDocument()
+  })
+
+  it('marks agent authors apart from human authors', () => {
+    const browse = buildBrowseFixture()
+    browse.note.authors = ['Timi', 'Claude']
+
+    render(<HomePage browse={browse} search={null} searchPathInput="" searchTagInput="" />)
+    const authors = within(screen.getByRole('list', { name: 'authors' })).getAllByRole('listitem')
+
+    expect(authors).toHaveLength(2)
+    expect(authors[0]).not.toHaveClass('is-agent')
+    expect(authors[0]).toHaveTextContent('Timi')
+    expect(authors[1]).toHaveClass('is-agent')
+    expect(authors[1]).toHaveTextContent('Claude (agent)')
   })
 
   it('renders note tags as functional search links', () => {
